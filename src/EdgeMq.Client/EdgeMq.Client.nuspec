@@ -11,7 +11,7 @@
         <readme>docs\nuget.readme.md</readme>
         <tags>Queue; EdgeMQ; Edge</tags>
         <projectUrl>https://github.com/martinstanek/edgemq</projectUrl>
-        <repository>https://github.com/martinstanek/edgemq</repository>
+        <repository>https://github.com/martinstanek/edgemq.git</repository>
         <description>This library contains the .NET native client for the EdgeMQ server.</description>
         <dependencies>
             <group targetFramework="net11.0" />
