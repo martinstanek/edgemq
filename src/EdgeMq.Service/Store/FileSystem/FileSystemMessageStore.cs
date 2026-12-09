@@ -36,18 +36,26 @@ public sealed class FileSystemMessageStore : IMessageStore
                 Directory.CreateDirectory(_configuration.Path);
             }
 
+            _messages.Clear();
+            _currentSize = 0;
+            _currentCount = 0;
+
             var files = Directory.GetFiles(_configuration.Path);
 
             foreach (var file in files)
             {
-                if (!ulong.TryParse(file, out var id))
+                if (!ulong.TryParse(Path.GetFileName(file), out var id))
                 {
                     continue;
                 }
 
                 var info = new FileInfo(file);
 
-                _messages.TryAdd(id, info);
+                if (!_messages.TryAdd(id, info))
+                {
+                    continue;
+                }
+
                 _currentSize += (ulong) info.Length;
                 _currentCount++;
             }
@@ -71,13 +79,13 @@ public sealed class FileSystemMessageStore : IMessageStore
 
         await _semaphore.WaitAsync();
 
-        if (IsFull)
-        {
-            return false;
-        }
-
         try
         {
+            if (IsFull)
+            {
+                return false;
+            }
+
             foreach (var m in messages)
             {
                 _currentId++;

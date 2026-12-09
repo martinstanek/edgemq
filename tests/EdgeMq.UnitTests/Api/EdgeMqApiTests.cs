@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Linq;
 using System.Threading;
@@ -656,6 +657,8 @@ public sealed class EdgeMqApiTests
     {
         private const EnvironmentVariableTarget EdgeTarget = EnvironmentVariableTarget.Process;
 
+        private readonly string _storePath = Path.Combine(Path.GetTempPath(), "edgemq-tests", Guid.NewGuid().ToString("N"));
+
         internal IEdgeMqClient GetClient()
         {
             return GetClient(EdgeMqClientConfiguration.Empty);
@@ -712,6 +715,7 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqMaxPayloadSizeBytes, maxPayloadSize.ToString(), EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqConstraintsMode, constraintMode.ToString(), EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreMode, storeMode.ToString(), EdgeTarget);
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, _storePath, EdgeTarget);
         }
 
         private static void RemoveVariables()
@@ -725,11 +729,24 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqMaxPayloadSizeBytes, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqConstraintsMode, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreMode, string.Empty, EdgeTarget);
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, string.Empty, EdgeTarget);
         }
 
         public void Dispose()
         {
             RemoveVariables();
+
+            try
+            {
+                if (Directory.Exists(_storePath))
+                {
+                    Directory.Delete(_storePath, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+                // The server may still hold a file open briefly; the folder lives under the temp directory.
+            }
         }
     }
 }

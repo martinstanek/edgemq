@@ -44,6 +44,90 @@ public sealed class FileSystemMessageStoreTests
     }
 
     [Fact]
+    public async Task Init_NewStoreOnExistingDirectory_MessagesReloaded()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([
+            new StoreMessage { Payload = "one" },
+            new StoreMessage { Payload = "two" },
+            new StoreMessage { Payload = "six" }]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        restartedStore.MessageCount.ShouldBe((ulong) 3);
+        restartedStore.CurrentId.ShouldBe((ulong) 3);
+        restartedStore.MessageSizeBytes.ShouldBe((ulong) 9);
+        messages.Select(m => m.Payload).ShouldBe(["one", "two", "six"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task Init_NewStoreOnExistingDirectory_NewMessagesDoNotOverwriteExisting()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "old" }]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        await restartedStore.AddMessagesAsync([new StoreMessage { Payload = "new" }]);
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        restartedStore.MessageCount.ShouldBe((ulong) 2);
+        restartedStore.CurrentId.ShouldBe((ulong) 2);
+        messages.Select(m => m.Payload).ShouldBe(["old", "new"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task Init_CalledTwice_ValuesAreNotDoubled()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "test" }]);
+        await store.InitAsync();
+        await store.InitAsync();
+
+        store.MessageCount.ShouldBe((ulong) 1);
+        store.CurrentId.ShouldBe((ulong) 1);
+        store.MessageSizeBytes.ShouldBe((ulong) 4);
+    }
+
+    [Fact]
+    public async Task AddMessages_IsFull_StoreRemainsUsable()
+    {
+        var config = new MessageStoreConfiguration
+        {
+            MaxMessageCount = 2
+        };
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore(config);
+        var message = new StoreMessage { Payload = "test" };
+        var timeOut = TimeSpan.FromSeconds(5);
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([message, message, message]);
+        var addedWhenFull = await store.AddMessagesAsync([message]).WaitAsync(timeOut);
+
+        var messages = await store.ReadMessagesAsync().WaitAsync(timeOut);
+        await store.DeleteMessagesAsync(messages.Select(m => m.Id).ToImmutableArray()).WaitAsync(timeOut);
+        var addedAfterDelete = await store.AddMessagesAsync([message]).WaitAsync(timeOut);
+
+        addedWhenFull.ShouldBeFalse();
+        addedAfterDelete.ShouldBeTrue();
+        store.MessageCount.ShouldBe((ulong) 1);
+    }
+
+    [Fact]
     public async Task AddMessages_InputIsValid_MessagesPersisted()
     {
         using var context = new FileSystemMessageStoreTestsContext();
@@ -249,20 +333,29 @@ public sealed class FileSystemMessageStoreTests
 
     private sealed class FileSystemMessageStoreTestsContext : IDisposable
     {
+        private MessageStoreConfiguration _config = MessageStoreConfiguration.Default;
         private string _path = string.Empty;
 
-        public IMessageStore GetMessageStore(MessageStoreConfiguration? configuration = null)
+        public IMessageStore GetMessageStore()
         {
-            var config = configuration ?? new MessageStoreConfiguration();
+            return GetMessageStore(MessageStoreConfiguration.Default);
+        }
 
-            config = config with
+        public IMessageStore GetMessageStore(MessageStoreConfiguration configuration)
+        {
+            _config = configuration with
             {
                 Path = "./test-queue"
             };
 
-            _path = config.Path;
+            _path = _config.Path;
 
-            return new FileSystemMessageStore(config);
+            return new FileSystemMessageStore(_config);
+        }
+
+        public IMessageStore GetMessageStoreOnSamePath()
+        {
+            return new FileSystemMessageStore(_config);
         }
 
         public void Dispose()
