@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using EdgeMq.Service.Model;
 using EdgeMq.Service.Support;
 
 namespace EdgeMq.Service.Store;

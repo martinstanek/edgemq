@@ -4,7 +4,7 @@ namespace EdgeMq.Service.Support;
 
 public static class Crc32
 {
-    private const uint Polynomial = 0xEDB88320;
+    private const uint EdgePolynomial = 0xEDB88320;
 
     private static readonly uint[] Table = CreateTable();
 
@@ -31,7 +31,7 @@ public static class Crc32
             for (var bit = 0; bit < 8; bit++)
             {
                 entry = (entry & 1) != 0
-                    ? Polynomial ^ (entry >> 1)
+                    ? EdgePolynomial ^ (entry >> 1)
                     : entry >> 1;
             }
 

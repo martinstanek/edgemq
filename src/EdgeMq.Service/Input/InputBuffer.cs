@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Exceptions;
-using EdgeMq.Service.Model;
 using EdgeMq.Service.Support;
 
 namespace EdgeMq.Service.Input;

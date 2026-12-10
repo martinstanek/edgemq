@@ -84,7 +84,7 @@ public sealed record EdgeMqServerConfiguration
         StoreMode = QueueStoreMode.InMemory,
         ConstraintsMode = QueueApiConstraintsMode.Ignore,
         StoreFailureMode = QueueApiFailureMode.Ignore,
-        Path = string.Empty,
+        Path = Constants.DefaultRootPath,
         ApiKey = string.Empty,
         Queues = []
     };

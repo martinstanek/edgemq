@@ -305,18 +305,6 @@ public sealed class EdgeQueueTests
             return messages;
         }
 
-        internal static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeOut)
-        {
-            var deadline = DateTime.UtcNow + timeOut;
-
-            while (!condition() && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(50);
-            }
-
-            condition().ShouldBeTrue();
-        }
-
         internal IEdgeQueue GetQueue(string name = "test")
         {
             var storeConfig = new MessageStoreConfiguration();
