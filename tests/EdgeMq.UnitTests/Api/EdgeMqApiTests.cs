@@ -9,6 +9,7 @@ using System.Collections.Immutable;
 using System.Net.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using EdgeMq.Api.Configuration;
+using EdgeMq.Service.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Client;
 using EdgeMq.Client.Exceptions;
@@ -505,17 +506,15 @@ public sealed class EdgeMqApiTests
         var client = context.GetClient();
 
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 1);
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 2);
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.BufferMessageCount == 1);
 
         var exception = await Should.ThrowAsync<EdgeClientException>(() => client.EnqueueAsync(queueName, payload));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
-
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var stats = await client.GetMetricsAsync(queueName);
 
@@ -541,17 +540,15 @@ public sealed class EdgeMqApiTests
         var client = context.GetClient();
 
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 1);
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 2);
         await client.EnqueueAsync(queueName, payload);
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
+        await context.WaitForMetricsAsync(queueName, m => m.BufferMessageCount == 1);
 
         var exception = await Should.ThrowAsync<EdgeClientException>(() => client.EnqueueAsync(queueName, payload));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
-
-        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var stats = await client.GetMetricsAsync(queueName);
 
@@ -672,6 +669,19 @@ public sealed class EdgeMqApiTests
         var configuration = EdgeMqServerConfiguration.ReadFromEnvironment();
 
         configuration.StoreFailureMode.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void ReadFromEnvironment_PathNotSet_DefaultRootPathUsed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.RemovePath();
+
+        var configuration = EdgeMqServerConfiguration.ReadFromEnvironment();
+
+        configuration.Path.ShouldBe(Constants.DefaultRootPath);
     }
 
     [Fact]
@@ -807,6 +817,11 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, storeFailureMode.ToString(), EdgeTarget);
         }
 
+        internal void RemovePath()
+        {
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, null, EdgeTarget);
+        }
+
         internal void DeclareStoreFailureMode(string value)
         {
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, value, EdgeTarget);
@@ -862,12 +877,17 @@ public sealed class EdgeMqApiTests
                 throw new InvalidOperationException();
             }
 
-            var tokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var tokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var messages = new List<QueueRawMessage>();
 
-            while (messages.Count == 0 | !tokenSource.IsCancellationRequested)
+            while (messages.Count == 0 && !tokenSource.IsCancellationRequested)
             {
                 messages = (await _client.PeekAsync(queueName, batchSize)).ToList();
+
+                if (messages.Count == 0)
+                {
+                    await Task.Delay(20);
+                }
             }
 
             return messages.ToImmutableArray();

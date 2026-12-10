@@ -11,7 +11,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <PackageReference Include="Ardalis.GuardClauses" Version="6.0.0" />
       <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
       <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
     </ItemGroup>

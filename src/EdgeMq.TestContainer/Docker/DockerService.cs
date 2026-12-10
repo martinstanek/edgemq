@@ -1,6 +1,5 @@
 using System.Text;
 using System.Diagnostics;
-using Ardalis.GuardClauses;
 
 namespace EdgeMq.TestContainer.Docker;
 
@@ -15,8 +14,8 @@ public sealed class DockerService : IDockerService
         IReadOnlyDictionary<string, string> variables,
         CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(fullImageName);
-        Guard.Against.NullOrWhiteSpace(containerName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(containerName);
 
         var commandArguments = new StringBuilder($"run -d --name {containerName}");
 
@@ -54,14 +53,14 @@ public sealed class DockerService : IDockerService
 
     public Task<string> PullImageAsync(string fullImageName, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(fullImageName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
         return RunDockerProcessAsync($"pull {fullImageName}", cancellationToken);
     }
 
     public async Task RemoveContainerAsync(string fullImageName, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(fullImageName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
         var id = await RunDockerProcessAsync($"ps -a -q --filter ancestor=\"{fullImageName}\"", cancellationToken);
 
@@ -75,7 +74,7 @@ public sealed class DockerService : IDockerService
 
     public async Task StopContainerAsync(string fullImageName, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(fullImageName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
         var id = await RunDockerProcessAsync($"ps -a -q --filter ancestor=\"{fullImageName}\"", cancellationToken);
 
@@ -89,7 +88,7 @@ public sealed class DockerService : IDockerService
 
     public Task RemoveImageAsync(string fullImageName, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(fullImageName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
         return RunDockerProcessAsync($"image rm {fullImageName}", cancellationToken);
     }

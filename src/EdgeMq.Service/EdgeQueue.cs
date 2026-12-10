@@ -14,7 +14,6 @@ using EdgeMq.Service.Model;
 using EdgeMq.Service.Validation;
 using EdgeMq.Service.Exceptions;
 using EdgeMq.Service.Configuration;
-using Ardalis.GuardClauses;
 
 namespace EdgeMq.Service;
 
@@ -67,7 +66,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public Task<bool> EnqueueAsync(string payload, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(payload);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payload);
 
         ThrowIfFaulted();
 
@@ -76,7 +75,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public async Task DequeueAsync(uint batchSize, TimeSpan timeOut, Func<ImmutableArray<Message>, Task> process, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
 
         await _semaphore.WaitAsync(cancellationToken);
 
@@ -101,7 +100,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public async Task<ImmutableArray<Message>> DequeueAsync(uint batchSize, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
 
         await _semaphore.WaitAsync(cancellationToken);
 
@@ -120,7 +119,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public async Task<ImmutableArray<Message>> PeekAsync(uint batchSize, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
 
         await _semaphore.WaitAsync(cancellationToken);
 

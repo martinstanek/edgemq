@@ -11,7 +11,6 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using EdgeMq.Model;
 using EdgeMq.Client.Exceptions;
-using Ardalis.GuardClauses;
 
 namespace EdgeMq.Client;
 
@@ -41,7 +40,7 @@ public sealed class EdgeMqClient : IEdgeMqClient
 
     public async Task<QueueMetrics> GetMetricsAsync(string queueName)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         var result = await _httpClient.GetFromJsonAsync<QueueMetrics>($"{EdgeQueueUrlRoot}/{queueName}/stats");
 
@@ -55,8 +54,8 @@ public sealed class EdgeMqClient : IEdgeMqClient
 
     public async Task<QueueEnqueueResult> EnqueueAsync(string queueName, string payload, IReadOnlyDictionary<string, string> headers)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NullOrWhiteSpace(payload);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payload);
 
         var oldHeaders = _httpClient.DefaultRequestHeaders.Where(s => s.Key.StartsWith(EdgeHeaderPrefix));
 
@@ -85,7 +84,7 @@ public sealed class EdgeMqClient : IEdgeMqClient
 
     public async Task AcknowledgeAsync(string queueName, Guid batchId)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         var response = await _httpClient.PatchAsync($"{EdgeQueueUrlRoot}/{queueName}?batchId={batchId.ToString()}", content: null);
 
@@ -97,8 +96,8 @@ public sealed class EdgeMqClient : IEdgeMqClient
 
     public async Task<ImmutableArray<QueueRawMessage>> PeekAsync(string queueName, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
         var result = await _httpClient
             .GetFromJsonAsync<IEnumerable<QueueRawMessage>>($"{EdgeQueueUrlRoot}/{queueName}/peek?batchSize={batchSize}");
@@ -108,8 +107,8 @@ public sealed class EdgeMqClient : IEdgeMqClient
 
     public async Task<ImmutableArray<QueueRawMessage>> DequeueAsync(string queueName, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
         var result = await _httpClient
             .GetFromJsonAsync<IEnumerable<QueueRawMessage>>($"{EdgeQueueUrlRoot}/{queueName}?batchSize={batchSize}");
@@ -124,9 +123,9 @@ public sealed class EdgeMqClient : IEdgeMqClient
         Func<ImmutableArray<QueueRawMessage>, Task> process,
         CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
-        Guard.Against.NegativeOrZero(timeOut.TotalSeconds);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeOut, TimeSpan.Zero);
 
         var timeOutSource = new CancellationTokenSource(timeOut);
         var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeOutSource.Token, cancellationToken);

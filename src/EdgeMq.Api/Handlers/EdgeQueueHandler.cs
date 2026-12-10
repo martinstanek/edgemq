@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Reflection;
 using Microsoft.AspNetCore.Http;
-using Ardalis.GuardClauses;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Service;
@@ -32,7 +31,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     public async Task<IResult> AcknowledgeAsync(string queueName, string apiKey, Guid batchId)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         if (IsNotAuthorized(apiKey, out var authResult))
         {
@@ -46,7 +45,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     public async Task<IResult> EnqueueAsync(HttpRequest request, string queueName, string apiKey)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         if (IsNotAuthorized(apiKey, out var authResult))
         {
@@ -78,8 +77,8 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     public async Task<IResult> DequeueAsync(string queueName, string apiKey, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
         if (IsNotAuthorized(apiKey, out var authResult))
         {
@@ -100,8 +99,8 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     public async Task<IResult> PeekAsync(string queueName, string apiKey, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
         if (IsNotAuthorized(apiKey, out var authResult))
         {
@@ -122,7 +121,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     public Task<IResult> GetMetricsAsync(string queueName)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         var result = GetQueueMetrics(queueName);
 
@@ -156,7 +155,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     private QueueMetrics GetQueueMetrics(string queueName)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueName);
 
         var queue = _queueManager[queueName];
 

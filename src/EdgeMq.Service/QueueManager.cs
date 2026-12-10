@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,7 +11,6 @@ using EdgeMq.Service.Exceptions;
 using EdgeMq.Service.Store.FileSystem;
 using EdgeMq.Service.Store.InMemory;
 using EdgeMq.Service.Validation;
-using Ardalis.GuardClauses;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -43,7 +43,7 @@ public sealed class QueueManager
 
     public QueueManager AddQueue(EdgeQueueConfiguration queueConfiguration)
     {
-        Guard.Against.NullOrWhiteSpace(queueConfiguration.Name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueConfiguration.Name);
 
         if (!Validations.IsQueueNameValid(queueConfiguration.Name))
         {
@@ -69,7 +69,7 @@ public sealed class QueueManager
 
     private IEdgeQueue GetQueue(string name)
     {
-        Guard.Against.NullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
         return _queues[name];
     }
