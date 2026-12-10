@@ -180,6 +180,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             MessagesOutPerSecond = queue.Metrics.MessagesOutPerSecond,
             ProcessingErrors = queue.Metrics.ProcessingErrors,
             IsFaulted = queue.Metrics.IsFaulted,
+            CorruptedMessages = queue.Metrics.CorruptedMessages,
         };
     }
 

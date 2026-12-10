@@ -65,4 +65,6 @@ internal sealed class FlakyMessageStore : IMessageStore
     public ulong MaxMessageSizeBytes => _inner.MaxMessageSizeBytes;
 
     public ulong CurrentId => _inner.CurrentId;
+
+    public ulong CorruptedMessageCount => _inner.CorruptedMessageCount;
 }

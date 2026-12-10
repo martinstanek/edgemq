@@ -26,6 +26,8 @@ public sealed record Metrics
 
     public bool IsFaulted { get; init; }
 
+    public ulong CorruptedMessages { get; init; }
+
     public required double MessagesInPerSecond { get; init; }
 
     public required double MessagesOutPerSecond { get; init; }

@@ -1,10 +1,12 @@
 using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Model;
 
@@ -12,16 +14,27 @@ namespace EdgeMq.Service.Store.FileSystem;
 
 public sealed class FileSystemMessageStore : IMessageStore
 {
-    private readonly SortedDictionary<ulong, FileInfo> _messages = [];
+    public const string CorruptedFolderName = "corrupted";
+    public const string TempFileExtension = ".tmp";
+    public const int MaxCorruptedFiles = 10;
+    private const int EdgeFileBufferSize = 4096;
+
+    private readonly SortedDictionary<ulong, StoredFile> _messages = [];
     private readonly MessageStoreConfiguration _configuration;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
+    private readonly ILogger _logger;
     private ulong _currentCount;
     private ulong _currentSize;
     private ulong _currentId;
+    private ulong _corruptedCount;
 
     public FileSystemMessageStore(MessageStoreConfiguration configuration)
+        : this(configuration, NullLogger<FileSystemMessageStore>.Instance) { }
+
+    public FileSystemMessageStore(MessageStoreConfiguration configuration, ILogger<FileSystemMessageStore> logger)
     {
         _configuration = configuration;
+        _logger = logger;
     }
 
     public async Task InitAsync()
@@ -39,23 +52,33 @@ public sealed class FileSystemMessageStore : IMessageStore
             _currentSize = 0;
             _currentCount = 0;
 
-            var files = Directory.GetFiles(_configuration.Path);
+            DeleteTempFiles();
 
-            foreach (var file in files)
+            foreach (var file in Directory.GetFiles(_configuration.Path))
             {
                 if (!ulong.TryParse(Path.GetFileName(file), out var id))
                 {
                     continue;
                 }
 
-                var info = new FileInfo(file);
+                long bodyLength;
 
-                if (!_messages.TryAdd(id, info))
+                try
+                {
+                    bodyLength = await ReadBodyLengthAsync(file);
+                }
+                catch (InvalidDataException exception)
+                {
+                    QuarantineFile(id, file, exception);
+                    continue;
+                }
+
+                if (!_messages.TryAdd(id, new StoredFile(file, (ulong) bodyLength)))
                 {
                     continue;
                 }
 
-                _currentSize += (ulong) info.Length;
+                _currentSize += (ulong) bodyLength;
                 _currentCount++;
             }
 
@@ -92,14 +115,15 @@ public sealed class FileSystemMessageStore : IMessageStore
                 {
                     _currentId++;
 
-                    var path = Path.Combine(_configuration.Path, _currentId.ToString());
+                    var path = GetMessagePath(_currentId);
+                    var bytes = StoreMessageBinaryConverter.FromStoreMessage(m);
 
-                    await File.WriteAllBytesAsync(path, StoreMessageBinaryConverter.FromStoreMessage(m));
+                    await WriteAtomicallyAsync(path, bytes);
 
-                    var info = new FileInfo(path);
+                    var bodyLength = (ulong) (bytes.Length - StoreMessageBinaryConverter.HeaderLength);
 
-                    _messages.TryAdd(_currentId, info);
-                    _currentSize += (ulong) info.Length;
+                    _messages.TryAdd(_currentId, new StoredFile(path, bodyLength));
+                    _currentSize += bodyLength;
                     _currentCount++;
                     writtenIds.Add(_currentId);
                 }
@@ -136,21 +160,27 @@ public sealed class FileSystemMessageStore : IMessageStore
 
         try
         {
-            var files = _messages.Take((int) batchSize).ToArray();
-
-            foreach (var file in files)
+            while (result.Count < batchSize)
             {
-                var bytes = await File.ReadAllBytesAsync(file.Value.FullName);
-                var storeMessage = StoreMessageBinaryConverter.FromBytes(bytes);
-                var message = new Message
-                {
-                    Id = file.Key,
-                    BatchId = Guid.Empty,
-                    Payload = storeMessage.Payload,
-                    Headers = storeMessage.Headers
-                };
+                var candidates = _messages
+                    .Skip(result.Count)
+                    .Take((int) batchSize - result.Count)
+                    .ToArray();
 
-                result.Add(message);
+                if (candidates.Length == 0)
+                {
+                    break;
+                }
+
+                foreach (var (id, file) in candidates)
+                {
+                    var message = await TryReadMessageAsync(id, file);
+
+                    if (message is not null)
+                    {
+                        result.Add(message);
+                    }
+                }
             }
 
             return result.ToImmutableArray();
@@ -176,18 +206,16 @@ public sealed class FileSystemMessageStore : IMessageStore
 
             foreach (var messageId in messageIds)
             {
-                if (!_messages.TryGetValue(messageId, out var info))
+                if (!_messages.TryGetValue(messageId, out var file))
                 {
                     continue;
                 }
 
                 highestIdDeleted |= messageId == _currentId;
 
-                File.Delete(info.FullName);
+                File.Delete(file.Path);
 
-                _messages.Remove(messageId);
-                _currentCount--;
-                _currentSize -= (ulong) info.Length;
+                RemoveFromIndex(messageId);
             }
 
             if (highestIdDeleted)
@@ -201,34 +229,157 @@ public sealed class FileSystemMessageStore : IMessageStore
         }
     }
 
+    private async Task<Message?> TryReadMessageAsync(ulong id, StoredFile file)
+    {
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(file.Path);
+            var storeMessage = StoreMessageBinaryConverter.FromBytes(bytes);
+
+            return new Message
+            {
+                Id = id,
+                BatchId = Guid.Empty,
+                Payload = storeMessage.Payload,
+                Headers = storeMessage.Headers
+            };
+        }
+        catch (InvalidDataException exception)
+        {
+            QuarantineFile(id, file.Path, exception);
+        }
+        catch (FileNotFoundException)
+        {
+            _logger.LogWarning("Message {MessageId} in {StorePath} disappeared from the disk, skipping it", id, _configuration.Path);
+
+            RemoveFromIndex(id);
+        }
+
+        return null;
+    }
+
+    private void QuarantineFile(ulong id, string path, Exception reason)
+    {
+        RemoveFromIndex(id);
+
+        _corruptedCount++;
+
+        _logger.LogWarning(reason, "Message {MessageId} in {StorePath} is corrupted and was moved to the {Folder} folder", id, _configuration.Path, CorruptedFolderName);
+
+        try
+        {
+            var corruptedFolder = Path.Combine(_configuration.Path, CorruptedFolderName);
+
+            Directory.CreateDirectory(corruptedFolder);
+            File.Move(path, Path.Combine(corruptedFolder, $"{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{id}"), overwrite: true);
+
+            PruneCorruptedFolder(corruptedFolder);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(exception, "Corrupted message {MessageId} in {StorePath} could not be moved, deleting it", id, _configuration.Path);
+
+            TryDelete(path);
+        }
+    }
+
+    private void DeleteTempFiles()
+    {
+        foreach (var file in Directory.GetFiles(_configuration.Path, "*" + TempFileExtension))
+        {
+            TryDelete(file);
+        }
+    }
+
     private void RollBackBatch(List<ulong> writtenIds, ulong idBeforeBatch)
     {
         foreach (var id in writtenIds)
         {
-            if (!_messages.Remove(id, out var info))
+            if (!_messages.TryGetValue(id, out var file))
             {
                 continue;
             }
 
-            File.Delete(info.FullName);
-
-            _currentCount--;
-            _currentSize -= (ulong) info.Length;
+            TryDelete(file.Path);
+            RemoveFromIndex(id);
         }
 
-        var failedPath = Path.Combine(_configuration.Path, (idBeforeBatch + (ulong) writtenIds.Count + 1).ToString());
+        var failedPath = GetMessagePath(idBeforeBatch + (ulong) writtenIds.Count + 1);
+
+        TryDelete(failedPath + TempFileExtension);
 
         if (File.Exists(failedPath))
         {
-            File.Delete(failedPath);
+            TryDelete(failedPath);
         }
 
         _currentId = idBeforeBatch;
     }
 
+    private void RemoveFromIndex(ulong id)
+    {
+        if (!_messages.Remove(id, out var file))
+        {
+            return;
+        }
+
+        _currentCount--;
+        _currentSize -= file.Size;
+    }
+
+    private string GetMessagePath(ulong id)
+    {
+        return Path.Combine(_configuration.Path, id.ToString());
+    }
+
     private ulong GetHighestId()
     {
         return _messages.Count == 0 ? 0 : _messages.Keys.Last();
+    }
+
+    private static async Task<long> ReadBodyLengthAsync(string file)
+    {
+        await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.Asynchronous);
+
+        var start = new byte[StoreMessageBinaryConverter.HeaderLength];
+        var read = await stream.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false);
+
+        return StoreMessageBinaryConverter.GetBodyLength(start.AsSpan(0, read), stream.Length);
+    }
+
+    private static async Task WriteAtomicallyAsync(string path, byte[] bytes)
+    {
+        var tempPath = path + TempFileExtension;
+
+        await using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: EdgeFileBufferSize, FileOptions.Asynchronous))
+        {
+            await stream.WriteAsync(bytes);
+
+            stream.Flush(flushToDisk: true);
+        }
+
+        File.Move(tempPath, path, overwrite: true);
+    }
+
+    private static void PruneCorruptedFolder(string corruptedFolder)
+    {
+        var surplus = Directory.GetFiles(corruptedFolder)
+            .Order(StringComparer.Ordinal)
+            .SkipLast(MaxCorruptedFiles);
+
+        foreach (var file in surplus)
+        {
+            TryDelete(file);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 
     public bool IsFull => _currentCount >= _configuration.MaxMessageCount || _currentSize >= _configuration.MaxMessageSizeBytes;
@@ -239,7 +390,11 @@ public sealed class FileSystemMessageStore : IMessageStore
 
     public ulong CurrentId => _currentId;
 
+    public ulong CorruptedMessageCount => _corruptedCount;
+
     public ulong MaxMessageCount => _configuration.MaxMessageCount;
 
     public ulong MaxMessageSizeBytes => _configuration.MaxMessageSizeBytes;
+
+    private sealed record StoredFile(string Path, ulong Size);
 }

@@ -27,4 +27,6 @@ public interface IMessageStore
     public ulong MaxMessageSizeBytes { get; }
 
     public ulong CurrentId { get; }
+
+    public ulong CorruptedMessageCount { get; }
 }

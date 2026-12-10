@@ -102,6 +102,10 @@ Reaching the configured limits (`EDGEMQ_MAXCOUNT`, `EDGEMQ_MAXSIZEBYTES`) is not
 
 Note that the server confirms an enqueue once the message is in the in-memory input buffer, before it is written to the store.
 
+### Corrupted messages
+
+Each message file is written to a temporary file, flushed to disk and then renamed, and it carries its length and a CRC32 checksum. If a file is still damaged, for example by a power loss or a failing drive, the queue does not stop: the message is skipped, moved to the `corrupted` folder of the queue (the newest 10 are kept) and counted in the queue stats (`corruptedMessages`). This happens in both store failure modes.
+
 ### Testing
 
 The test container NuGet can be used for the derived integration tests, (the default architecture is arm64) ie.:

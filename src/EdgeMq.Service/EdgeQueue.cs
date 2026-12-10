@@ -363,6 +363,7 @@ public sealed class EdgeQueue : IEdgeQueue
         ProcessedMessages = _processedMessages,
         ProcessingErrors = Interlocked.Read(ref _processingErrors),
         IsFaulted = IsFaulted,
+        CorruptedMessages = _messageStore.CorruptedMessageCount,
         MessagesInPerSecond = _messagesIn.CurrentEventsPerSecond(),
         MessagesOutPerSecond = _messagesOut.CurrentEventsPerSecond()
     };

@@ -38,6 +38,8 @@ public sealed record QueueMetrics
 
     public bool IsFaulted { get; init; }
 
+    public ulong CorruptedMessages { get; init; }
+
     public static QueueMetrics Empty => new()
     {
         Name = string.Empty,

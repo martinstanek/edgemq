@@ -906,7 +906,6 @@ public sealed class EdgeMqApiTests
             }
             catch (IOException)
             {
-                // The server may still hold a file open briefly; the folder lives under the temp directory.
             }
         }
     }

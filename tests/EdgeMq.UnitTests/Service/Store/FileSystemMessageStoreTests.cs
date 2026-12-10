@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Store;
 using EdgeMq.Service.Store.FileSystem;
+using EdgeMq.UnitTests.Support;
 using Shouldly;
 using Xunit;
 
@@ -437,7 +439,235 @@ public sealed class FileSystemMessageStoreTests
         context.MessageFileExists(2).ShouldBeFalse();
     }
 
-    private sealed class FileSystemMessageStoreTestsContext : IDisposable
+    [Fact]
+    public async Task ReadMessages_FileCutInsideHeader_OtherMessagesStillReadable()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 3);
+        context.OverwriteMessageFile(2, [.."key"u8, 0xFF, .."val"u8]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "3"]);
+    }
+
+    [Fact]
+    public async Task ReadMessages_EmptyFileAfterPowerLoss_OtherMessagesStillReadable()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 3);
+        context.OverwriteMessageFile(2, []);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "3"]);
+    }
+
+    [Fact]
+    public async Task ReadMessages_FileCorruptedAfterStart_SkippedAndBatchFilledFromNextMessages()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 4);
+        context.FlipLastByte(1);
+        context.FlipLastByte(2);
+
+        var messages = await store.ReadMessagesAsync(2);
+
+        messages.Select(m => m.Payload).ShouldBe(["3", "4"]);
+        store.CorruptedMessageCount.ShouldBe((ulong) 2);
+        store.MessageCount.ShouldBe((ulong) 2);
+    }
+
+    [Fact]
+    public async Task ReadMessages_CorruptedFile_MovedToCorruptedFolder()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 2);
+        context.FlipLastByte(1);
+
+        await store.ReadMessagesAsync();
+
+        context.MessageFileExists(1).ShouldBeFalse();
+        context.CorruptedFiles().ShouldHaveSingleItem().ShouldEndWith("-1");
+    }
+
+    [Fact]
+    public async Task Init_CorruptedFiles_QuarantinedAndNotCounted()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 3);
+        var sizeOfValidMessages = store.MessageSizeBytes / 3 * 2;
+        context.OverwriteMessageFile(2, []);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+
+        restartedStore.MessageCount.ShouldBe((ulong) 2);
+        restartedStore.MessageSizeBytes.ShouldBe(sizeOfValidMessages);
+        restartedStore.CorruptedMessageCount.ShouldBe((ulong) 1);
+        context.CorruptedFiles().Length.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Init_HighestFileCorrupted_NewMessagesStillStored()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 3);
+        context.OverwriteMessageFile(3, [0x00, 0x00]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 4, count: 1);
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "2", "4"]);
+    }
+
+    [Fact]
+    public async Task Init_FilesFromOlderVersion_TreatedAsCorrupted()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        context.OverwriteMessageFile(1, "old one"u8.ToArray());
+        context.OverwriteMessageFile(2, [.."key"u8, 0xFF, .."value"u8, 0xFF, .."old two"u8]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 3, count: 1);
+        var messages = await restartedStore.ReadMessagesAsync();
+
+        messages.Select(m => m.Payload).ShouldBe(["3"]);
+        restartedStore.CorruptedMessageCount.ShouldBe((ulong) 2);
+        context.CorruptedFiles().Length.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Init_LeftoverTempFiles_DeletedAndIgnored()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 1);
+        context.WriteFile("2.tmp", [0xFE, 0x45]);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+
+        restartedStore.MessageCount.ShouldBe((ulong) 1);
+        restartedStore.CorruptedMessageCount.ShouldBe((ulong) 0);
+        context.TempFiles().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AddMessages_Stored_NoTempFilesLeft()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 5);
+
+        context.TempFiles().ShouldBeEmpty();
+        Enumerable.Range(1, 5).ShouldAllBe(id => context.MessageFileExists((ulong) id));
+    }
+
+    [Fact]
+    public async Task MessageSizeBytes_AfterRestart_SameAsBeforeRestart()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "payload", Headers = new Dictionary<string, string> { { "key", "value" } } }]);
+        var sizeBeforeRestart = store.MessageSizeBytes;
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+
+        restartedStore.MessageSizeBytes.ShouldBe(sizeBeforeRestart);
+    }
+
+    [Fact]
+    public async Task ReadMessages_ManyCorruptedFiles_CorruptedFolderCapped()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+        var count = FileSystemMessageStore.MaxCorruptedFiles + 5;
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: count);
+
+        for (var id = 1; id <= count; id++)
+        {
+            context.OverwriteMessageFile((ulong) id, []);
+        }
+
+        var messages = await store.ReadMessagesAsync((uint) count);
+
+        messages.ShouldBeEmpty();
+        store.CorruptedMessageCount.ShouldBe((ulong) count);
+        context.CorruptedFiles().Length.ShouldBe(FileSystemMessageStore.MaxCorruptedFiles);
+    }
+
+    [Theory]
+    [InlineData(StoreFailureMode.Ignore)]
+    [InlineData(StoreFailureMode.ThrowException)]
+    public async Task CorruptedStoredMessage_QueueKeepsWorkingInBothModes(StoreFailureMode mode)
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var path = Path.Combine(Path.GetTempPath(), $"edgemq-corrupted-{Guid.NewGuid():N}");
+        var corruptedMessagePath = Path.Combine(path, "2");
+        var store = context.GetMessageStore(MessageStoreConfiguration.Default with { Path = path }, setTestPath: false);
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "1" }, new StoreMessage { Payload = "2" }, new StoreMessage { Payload = "3" }]);
+        await File.WriteAllBytesAsync(corruptedMessagePath, [.. "key"u8, 0xFF, .. "val"u8]);
+
+        using var queue = context.GetQueue(store, mode);
+
+        await queue.StartAsync(CancellationToken.None);
+        var messages = await queue.DequeueAsync(10, CancellationToken.None);
+        await queue.EnqueueAsync("4", CancellationToken.None);
+        await context.WaitUntilAsync(() => queue.Metrics.MessageCount == 1);
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "3"]);
+        queue.IsFaulted.ShouldBeFalse();
+        queue.Metrics.CorruptedMessages.ShouldBe((ulong)1);
+    }
+
+    private sealed class FileSystemMessageStoreTestsContext : QueueTestContext, IDisposable
     {
         private MessageStoreConfiguration _config = MessageStoreConfiguration.Default;
         private string _path = string.Empty;
@@ -448,12 +678,15 @@ public sealed class FileSystemMessageStoreTests
             return GetMessageStore(MessageStoreConfiguration.Default);
         }
 
-        public IMessageStore GetMessageStore(MessageStoreConfiguration configuration)
+        public IMessageStore GetMessageStore(MessageStoreConfiguration configuration, bool setTestPath = true)
         {
-            _config = configuration with
-            {
-                Path = "./test-queue"
-            };
+
+            _config = setTestPath
+                ? configuration with
+                {
+                    Path = "./test-queue"
+                }
+                : configuration;
 
             _path = _config.Path;
             _store = new FileSystemMessageStore(_config);
@@ -505,6 +738,38 @@ public sealed class FileSystemMessageStoreTests
         public string[] NumberedPayloads(int from, int count)
         {
             return Enumerable.Range(from, count).Select(i => i.ToString()).ToArray();
+        }
+
+        public void OverwriteMessageFile(ulong id, byte[] content)
+        {
+            File.WriteAllBytes(Path.Combine(_path, id.ToString()), content);
+        }
+
+        public void FlipLastByte(ulong id)
+        {
+            var path = Path.Combine(_path, id.ToString());
+            var bytes = File.ReadAllBytes(path);
+
+            bytes[^1] ^= 0x01;
+
+            File.WriteAllBytes(path, bytes);
+        }
+
+        public void WriteFile(string name, byte[] content)
+        {
+            File.WriteAllBytes(Path.Combine(_path, name), content);
+        }
+
+        public string[] CorruptedFiles()
+        {
+            var folder = Path.Combine(_path, FileSystemMessageStore.CorruptedFolderName);
+
+            return Directory.Exists(folder) ? Directory.GetFiles(folder) : [];
+        }
+
+        public string[] TempFiles()
+        {
+            return Directory.GetFiles(_path, "*" + FileSystemMessageStore.TempFileExtension);
         }
 
         public void BlockMessageId(ulong id)

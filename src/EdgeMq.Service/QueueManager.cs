@@ -58,7 +58,7 @@ public sealed class QueueManager
         var factory = _loggerFactory.CreateLogger<EdgeQueue>();
         var store = queueConfiguration.IsInMemory
             ? (IMessageStore) new InMemoryMessageStore(queueConfiguration.StoreConfiguration)
-            : new FileSystemMessageStore(queueConfiguration.StoreConfiguration);
+            : new FileSystemMessageStore(queueConfiguration.StoreConfiguration, _loggerFactory.CreateLogger<FileSystemMessageStore>());
         var buffer = new InputBuffer(queueConfiguration.BufferConfiguration);
         var queue = new EdgeQueue(buffer, store, queueConfiguration, factory);
 

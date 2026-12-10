@@ -120,6 +120,8 @@ public sealed class InMemoryMessageStore : IMessageStore
 
     public ulong CurrentId => _currentId;
 
+    public ulong CorruptedMessageCount => 0;
+
     public ulong MaxMessageCount => _configuration.MaxMessageCount;
 
     public ulong MaxMessageSizeBytes => _configuration.MaxMessageSizeBytes;
