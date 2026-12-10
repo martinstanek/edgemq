@@ -8,6 +8,7 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<ServerGarbageCollection>true</ServerGarbageCollection>
 		<PublishAot>true</PublishAot>
+		<NuGetAuditMode>direct</NuGetAuditMode>
 	</PropertyGroup>
 
 	<ItemGroup>
