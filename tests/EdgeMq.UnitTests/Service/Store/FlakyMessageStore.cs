@@ -34,7 +34,7 @@ internal sealed class FlakyMessageStore : IMessageStore
             : _inner.InitAsync();
     }
 
-    public Task<bool> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
+    public Task<int> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
     {
         var attempt = Interlocked.Increment(ref _addAttempts);
 
@@ -44,7 +44,7 @@ internal sealed class FlakyMessageStore : IMessageStore
         }
 
         return RejectAdd(attempt)
-            ? Task.FromResult(false)
+            ? Task.FromResult(0)
             : _inner.AddMessagesAsync(messages);
     }
 
@@ -53,6 +53,8 @@ internal sealed class FlakyMessageStore : IMessageStore
     public Task<ImmutableArray<Message>> ReadMessagesAsync(uint batchSize) => _inner.ReadMessagesAsync(batchSize);
 
     public Task DeleteMessagesAsync(ImmutableArray<ulong> messageIds) => _inner.DeleteMessagesAsync(messageIds);
+
+    public bool ExceedsCapacity(StoreMessage message) => _inner.ExceedsCapacity(message);
 
     public bool IsFull => _inner.IsFull;
 

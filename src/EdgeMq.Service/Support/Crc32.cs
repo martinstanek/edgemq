@@ -1,6 +1,6 @@
 using System;
 
-namespace EdgeMq.Service.Store.FileSystem;
+namespace EdgeMq.Service.Support;
 
 public static class Crc32
 {

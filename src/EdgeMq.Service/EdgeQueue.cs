@@ -34,6 +34,7 @@ public sealed class EdgeQueue : IEdgeQueue
     private Guid _currentBatchId = Guid.Empty;
     private ulong _processedMessages;
     private ulong _processingErrors;
+    private ulong _droppedMessages;
     private int _isStarted;
 
     public EdgeQueue(
@@ -172,11 +173,6 @@ public sealed class EdgeQueue : IEdgeQueue
         StartProcessingLoop(isInitialized, cancellationToken);
     }
 
-    public void Stop()
-    {
-        _stopSource.Cancel();
-    }
-
     public Task StopAsync()
     {
         Stop();
@@ -187,6 +183,11 @@ public sealed class EdgeQueue : IEdgeQueue
     public void Dispose()
     {
         Stop();
+    }
+
+    private void Stop()
+    {
+        _stopSource.Cancel();
     }
 
     private async Task<ImmutableArray<Message>> NonBlockingPeekAsync(uint batchSize)
@@ -307,14 +308,33 @@ public sealed class EdgeQueue : IEdgeQueue
             })
             .ToImmutableArray();
 
-        if (!await _messageStore.AddMessagesAsync(messagesToStore))
+        var stored = await _messageStore.AddMessagesAsync(messagesToStore);
+
+        if (stored == 0 && _messageStore.ExceedsCapacity(messagesToStore[0]))
+        {
+            DropMessageThatNeverFits(incomingMessages[0]);
+
+            await _inputBuffer.RemoveAsync(1, CancellationToken.None);
+
+            return;
+        }
+
+        if (stored == 0)
         {
             return;
         }
 
-        await _inputBuffer.RemoveAsync(incomingMessages.Length, CancellationToken.None);
+        await _inputBuffer.RemoveAsync(stored, CancellationToken.None);
 
-        _messagesIn.AddEvents((uint) messagesToStore.Length);
+        _messagesIn.AddEvents((uint) stored);
+    }
+
+    private void DropMessageThatNeverFits(BufferMessage message)
+    {
+        Interlocked.Increment(ref _droppedMessages);
+
+        _logger.LogWarning("Queue {QueueName} dropped a message of {SizeBytes} bytes: it is larger than the whole store (limits: {MaxMessageCount} messages, {MaxMessageSizeBytes} bytes)",
+            Name, message.SizeBytes, _messageStore.MaxMessageCount, _messageStore.MaxMessageSizeBytes);
     }
 
     private bool HandleProcessingFailure(Exception exception, string stage)
@@ -362,6 +382,7 @@ public sealed class EdgeQueue : IEdgeQueue
         CurrentCurrentId = _messageStore.CurrentId,
         ProcessedMessages = _processedMessages,
         ProcessingErrors = Interlocked.Read(ref _processingErrors),
+        DroppedMessages = Interlocked.Read(ref _droppedMessages),
         IsFaulted = IsFaulted,
         CorruptedMessages = _messageStore.CorruptedMessageCount,
         MessagesInPerSecond = _messagesIn.CurrentEventsPerSecond(),

@@ -90,22 +90,17 @@ public sealed class FileSystemMessageStore : IMessageStore
         }
     }
 
-    public async Task<bool> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
+    public async Task<int> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
     {
         if (messages.Length == 0)
         {
-            return false;
+            return 0;
         }
 
         await _semaphore.WaitAsync();
 
         try
         {
-            if (IsFull)
-            {
-                return false;
-            }
-
             var idBeforeBatch = _currentId;
             var writtenIds = new List<ulong>(messages.Length);
 
@@ -113,14 +108,19 @@ public sealed class FileSystemMessageStore : IMessageStore
             {
                 foreach (var m in messages)
                 {
+                    var bytes = StoreMessageBinaryConverter.FromStoreMessage(m);
+                    var bodyLength = (ulong) (bytes.Length - StoreMessageBinaryConverter.HeaderLength);
+
+                    if (!Fits(bodyLength))
+                    {
+                        break;
+                    }
+
                     _currentId++;
 
                     var path = GetMessagePath(_currentId);
-                    var bytes = StoreMessageBinaryConverter.FromStoreMessage(m);
 
                     await WriteAtomicallyAsync(path, bytes);
-
-                    var bodyLength = (ulong) (bytes.Length - StoreMessageBinaryConverter.HeaderLength);
 
                     _messages.TryAdd(_currentId, new StoredFile(path, bodyLength));
                     _currentSize += bodyLength;
@@ -133,13 +133,13 @@ public sealed class FileSystemMessageStore : IMessageStore
                 RollBackBatch(writtenIds, idBeforeBatch);
                 throw;
             }
+
+            return writtenIds.Count;
         }
         finally
         {
             _semaphore.Release();
         }
-
-        return true;
     }
 
     public Task<ImmutableArray<Message>> ReadMessagesAsync()
@@ -227,6 +227,13 @@ public sealed class FileSystemMessageStore : IMessageStore
         {
             _semaphore.Release();
         }
+    }
+
+    public bool ExceedsCapacity(StoreMessage message)
+    {
+        var bodyLength = (ulong) (StoreMessageBinaryConverter.FromStoreMessage(message).Length - StoreMessageBinaryConverter.HeaderLength);
+
+        return bodyLength > _configuration.MaxMessageSizeBytes;
     }
 
     private async Task<Message?> TryReadMessageAsync(ulong id, StoredFile file)
@@ -325,6 +332,11 @@ public sealed class FileSystemMessageStore : IMessageStore
 
         _currentCount--;
         _currentSize -= file.Size;
+    }
+
+    private bool Fits(ulong size)
+    {
+        return _currentCount < _configuration.MaxMessageCount && _currentSize + size <= _configuration.MaxMessageSizeBytes;
     }
 
     private string GetMessagePath(ulong id)

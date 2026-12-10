@@ -124,8 +124,8 @@ public sealed class FileSystemMessageStoreTests
         await store.DeleteMessagesAsync(messages.Select(m => m.Id).ToImmutableArray()).WaitAsync(timeOut);
         var addedAfterDelete = await store.AddMessagesAsync([message]).WaitAsync(timeOut);
 
-        addedWhenFull.ShouldBeFalse();
-        addedAfterDelete.ShouldBeTrue();
+        addedWhenFull.ShouldBe(0);
+        addedAfterDelete.ShouldBe(1);
         store.MessageCount.ShouldBe((ulong) 1);
     }
 
@@ -145,7 +145,7 @@ public sealed class FileSystemMessageStoreTests
     }
 
     [Fact]
-    public async Task AddMessages_IsFull_ReturnsFalse()
+    public async Task AddMessages_IsFull_ReturnsZero()
     {
         var config = new MessageStoreConfiguration
         {
@@ -159,11 +159,11 @@ public sealed class FileSystemMessageStoreTests
         await store.AddMessagesAsync([message, message, message]);
         var added = await store.AddMessagesAsync([message, message, message]);
 
-        added.ShouldBeFalse();
+        added.ShouldBe(0);
     }
 
     [Fact]
-    public async Task AddMessages_EmptyList_ReturnsFalse()
+    public async Task AddMessages_EmptyList_ReturnsZero()
     {
         using var context = new FileSystemMessageStoreTestsContext();
         var store = context.GetMessageStore();
@@ -171,7 +171,7 @@ public sealed class FileSystemMessageStoreTests
         await store.InitAsync();
         var added = await store.AddMessagesAsync([]);
 
-        added.ShouldBeFalse();
+        added.ShouldBe(0);
     }
 
     [Fact]
@@ -300,7 +300,7 @@ public sealed class FileSystemMessageStoreTests
         using var context = new FileSystemMessageStoreTestsContext();
         var config = new MessageStoreConfiguration
         {
-            MaxMessageSizeBytes = 15
+            MaxMessageSizeBytes = 17
         };
         var store = context.GetMessageStore(config);
 
@@ -410,7 +410,7 @@ public sealed class FileSystemMessageStoreTests
         var added = await store.AddMessagesAsync(batch);
         var messages = await store.ReadMessagesAsync();
 
-        added.ShouldBeTrue();
+        added.ShouldBe(3);
         messages.Select(m => m.Payload).ShouldBe(["a", "b", "c"]);
         messages.Select(m => m.Id).ShouldBe([1UL, 2UL, 3UL]);
         store.MessageCount.ShouldBe((ulong) 3);
@@ -666,6 +666,48 @@ public sealed class FileSystemMessageStoreTests
         queue.IsFaulted.ShouldBeFalse();
         queue.Metrics.CorruptedMessages.ShouldBe((ulong)1);
     }
+
+    [Fact]
+    public async Task AddMessages_BatchExceedsCountQuota_OnlyWhatFitsStored()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore(new MessageStoreConfiguration { MaxMessageCount = 3 });
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 1, count: 5);
+        var messages = await store.ReadMessagesAsync(10);
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "2", "3"]);
+        context.MessageFileExists(4).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AddMessages_BatchExceedsSizeQuota_OnlyWhatFitsStored()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore(new MessageStoreConfiguration { MaxMessageSizeBytes = 10 });
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "aaaa" }, new StoreMessage { Payload = "bbbb" }, new StoreMessage { Payload = "cccc" }]);
+
+        store.MessageCount.ShouldBe((ulong) 2);
+        store.MessageSizeBytes.ShouldBe((ulong) 8);
+        context.MessageFileExists(3).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AddMessages_MessageDoesNotFit_LaterSmallerMessagesNotStoredAhead()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore(new MessageStoreConfiguration { MaxMessageSizeBytes = 12 });
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "aaaa" }, new StoreMessage { Payload = "bbbbbbbbbb" }, new StoreMessage { Payload = "c" }]);
+        var messages = await store.ReadMessagesAsync(10);
+
+        messages.Select(m => m.Payload).ShouldBe(["aaaa"]);
+    }
+
 
     private sealed class FileSystemMessageStoreTestsContext : QueueTestContext, IDisposable
     {

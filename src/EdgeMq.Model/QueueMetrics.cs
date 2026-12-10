@@ -40,6 +40,8 @@ public sealed record QueueMetrics
 
     public ulong CorruptedMessages { get; init; }
 
+    public ulong DroppedMessages { get; init; }
+
     public static QueueMetrics Empty => new()
     {
         Name = string.Empty,

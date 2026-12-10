@@ -100,6 +100,8 @@ Values are case-insensitive; the server refuses to start on any other value.
 
 Reaching the configured limits (`EDGEMQ_MAXCOUNT`, `EDGEMQ_MAXSIZEBYTES`) is not a store failure: incoming messages wait in the input buffer until space is freed, and once the buffer is full, new messages are handled according to `EDGEMQ_CONSTRAINTSMODE`.
 
+The store never goes over these limits: it stores only the messages that still fit, in order, and the rest wait in the buffer. A single message larger than the whole `EDGEMQ_MAXSIZEBYTES` limit could never be stored, so it is dropped, logged and counted in the queue stats (`droppedMessages`).
+
 Note that the server confirms an enqueue once the message is in the in-memory input buffer, before it is written to the store.
 
 ### Corrupted messages

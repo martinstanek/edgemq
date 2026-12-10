@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Exceptions;
+using EdgeMq.Service.Model;
+using EdgeMq.Service.Support;
 
 namespace EdgeMq.Service.Input;
 
@@ -27,18 +29,22 @@ public sealed class InputBuffer
 
         try
         {
-            if (!CheckConstraints(payload))
+            var payloadSize = (ulong) Encoding.UTF8.GetByteCount(payload);
+            var messageSize = MessageSize.GetSizeBytes(payload, headers);
+
+            if (!CheckConstraints(payloadSize, messageSize))
             {
                 return false;
             }
 
-            _currentMessagesSize += (uint) payload.Length;
+            _currentMessagesSize += messageSize;
             _currentMessageCount++;
 
             var message = new BufferMessage
             {
                 Payload = payload,
-                Headers = headers
+                Headers = headers,
+                SizeBytes = messageSize
             };
 
             _messages.Enqueue(message);
@@ -101,16 +107,15 @@ public sealed class InputBuffer
     {
         for (var i = 0; i < count && _messages.TryDequeue(out var message); i++)
         {
-            _currentMessagesSize -= (uint) message.Payload.Length;
+            _currentMessagesSize -= message.SizeBytes;
             _currentMessageCount--;
         }
     }
 
-    private bool CheckConstraints(string payload)
+    private bool CheckConstraints(ulong payloadSize, ulong messageSize)
     {
-        var payloadBytesCount = (uint) Encoding.UTF8.GetByteCount(payload);
-        var isFull = _currentMessagesSize + payloadBytesCount > _configuration.MaxMessageSizeBytes;
-        var isTooBig = payloadBytesCount > (int) _configuration.MaxPayloadSizeBytes;
+        var isFull = _currentMessagesSize + messageSize > _configuration.MaxMessageSizeBytes;
+        var isTooBig = payloadSize > _configuration.MaxPayloadSizeBytes;
         var isTooMany = _currentMessageCount + 1 > _configuration.MaxMessageCount;
         var valid = !(isFull || isTooBig || isTooMany);
 
@@ -128,5 +133,5 @@ public sealed class InputBuffer
 
     public ulong MaxMessageCount => _configuration.MaxMessageCount;
 
-    public ulong MaxMessageSizeBytes => _configuration.MaxPayloadSizeBytes;
+    public ulong MaxMessageSizeBytes => _configuration.MaxMessageSizeBytes;
 }

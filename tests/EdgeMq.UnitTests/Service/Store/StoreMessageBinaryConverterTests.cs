@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using EdgeMq.Service.Store;
 using EdgeMq.Service.Store.FileSystem;
+using EdgeMq.Service.Support;
 using Shouldly;
 using Xunit;
 

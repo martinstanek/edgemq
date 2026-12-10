@@ -34,22 +34,21 @@ public sealed class InMemoryMessageStore : IMessageStore
         return Task.CompletedTask;
     }
 
-    public Task<bool> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
+    public Task<int> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
     {
-        if (messages.Length == 0)
-        {
-            return Task.FromResult(false);
-        }
+        var stored = 0;
 
         lock (_lock)
         {
-            if (IsFull)
-            {
-                return Task.FromResult(false);
-            }
-
             foreach (var m in messages)
             {
+                var size = m.GetMessageSizeBytes();
+
+                if (!Fits(size))
+                {
+                    break;
+                }
+
                 var message = new Message
                 {
                     Id = GetNextId(),
@@ -59,11 +58,22 @@ public sealed class InMemoryMessageStore : IMessageStore
 
                 _messages[message.Id] = message;
                 _currentCount++;
-                _currentSize += message.GetMessageSizeBytes();
+                _currentSize += size;
+                stored++;
             }
         }
 
-        return Task.FromResult(true);
+        return Task.FromResult(stored);
+    }
+
+    public bool ExceedsCapacity(StoreMessage message)
+    {
+        return message.GetMessageSizeBytes() > _configuration.MaxMessageSizeBytes;
+    }
+
+    private bool Fits(ulong size)
+    {
+        return _currentCount < _configuration.MaxMessageCount && _currentSize + size <= _configuration.MaxMessageSizeBytes;
     }
 
     public Task<ImmutableArray<Message>> ReadMessagesAsync()

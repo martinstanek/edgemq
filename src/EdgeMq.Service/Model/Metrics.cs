@@ -28,6 +28,8 @@ public sealed record Metrics
 
     public ulong CorruptedMessages { get; init; }
 
+    public ulong DroppedMessages { get; init; }
+
     public required double MessagesInPerSecond { get; init; }
 
     public required double MessagesOutPerSecond { get; init; }
