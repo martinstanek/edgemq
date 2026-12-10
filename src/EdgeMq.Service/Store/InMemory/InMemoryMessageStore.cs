@@ -2,7 +2,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Model;
@@ -11,7 +10,7 @@ namespace EdgeMq.Service.Store.InMemory;
 
 public sealed class InMemoryMessageStore : IMessageStore
 {
-    private readonly ConcurrentDictionary<ulong, Message> _messages = new();
+    private readonly SortedDictionary<ulong, Message> _messages = new();
     private readonly MessageStoreConfiguration _configuration;
     private readonly Lock _lock = new();
     private ulong _currentCount;
@@ -79,13 +78,14 @@ public sealed class InMemoryMessageStore : IMessageStore
             return Task.FromResult(ImmutableArray<Message>.Empty);
         }
 
-        var result = _messages
-            .OrderBy(m => m.Key)
-            .Select(s => s.Value)
-            .Take((int) batchSize)
-            .ToImmutableArray();
+        lock (_lock)
+        {
+            var result = _messages.Values
+                .Take((int) batchSize)
+                .ToImmutableArray();
 
-        return Task.FromResult(result);
+            return Task.FromResult(result);
+        }
     }
 
     public Task DeleteMessagesAsync(ImmutableArray<ulong> messageIds)
@@ -94,9 +94,7 @@ public sealed class InMemoryMessageStore : IMessageStore
         {
             foreach (var messageId in messageIds)
             {
-                _messages.Remove(messageId, out var deletedMessage);
-
-                if (deletedMessage is null)
+                if (!_messages.Remove(messageId, out var deletedMessage))
                 {
                     continue;
                 }

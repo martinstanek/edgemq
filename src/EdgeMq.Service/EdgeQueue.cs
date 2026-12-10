@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using EdgeMq.Infra.Metrics;
 using EdgeMq.Service.Input;
 using EdgeMq.Service.Store;
@@ -18,18 +20,33 @@ namespace EdgeMq.Service;
 
 public sealed class EdgeQueue : IEdgeQueue
 {
-    private readonly List<Message> _peekedMessages = new();
+    private readonly List<Message> _peekedMessages = [];
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private readonly EventsPerInterval _messagesOut = new();
     private readonly EventsPerInterval _messagesIn = new();
     private readonly EdgeQueueConfiguration _configuration;
     private readonly InputBuffer _inputBuffer;
+    private readonly CancellationTokenSource _stopSource = new();
     private readonly IMessageStore _messageStore;
+    private readonly ILogger _logger;
+    private Task _processingTask = Task.CompletedTask;
+    private Exception? _fault;
     private Guid _currentBatchId = Guid.Empty;
     private ulong _processedMessages;
-    private bool _isStopped;
+    private ulong _processingErrors;
+    private int _isStarted;
 
-    public EdgeQueue(InputBuffer inputBuffer, IMessageStore messageStore, EdgeQueueConfiguration configuration)
+    public EdgeQueue(
+        InputBuffer inputBuffer,
+        IMessageStore messageStore,
+        EdgeQueueConfiguration configuration)
+        : this(inputBuffer, messageStore, configuration, NullLogger<EdgeQueue>.Instance) {}
+
+    public EdgeQueue(
+        InputBuffer inputBuffer,
+        IMessageStore messageStore,
+        EdgeQueueConfiguration configuration,
+        ILogger<EdgeQueue> logger)
     {
         if (!Validations.IsConfigurationValid(configuration))
         {
@@ -39,6 +56,7 @@ public sealed class EdgeQueue : IEdgeQueue
         _inputBuffer = inputBuffer;
         _messageStore = messageStore;
         _configuration = configuration;
+        _logger = logger;
     }
 
     public Task<bool> EnqueueAsync(string payload, CancellationToken cancellationToken)
@@ -49,6 +67,8 @@ public sealed class EdgeQueue : IEdgeQueue
     public Task<bool> EnqueueAsync(string payload, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
     {
         Guard.Against.NullOrWhiteSpace(payload);
+
+        ThrowIfFaulted();
 
         return _inputBuffer.TryAddAsync(payload, headers, cancellationToken);
     }
@@ -127,18 +147,41 @@ public sealed class EdgeQueue : IEdgeQueue
         }
     }
 
-    public void Start(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        Task.Factory.StartNew(
-            () => ProcessBufferAsync(cancellationToken),
-            cancellationToken,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
+        if (Interlocked.Exchange(ref _isStarted, 1) == 1)
+        {
+            return;
+        }
+
+        var isInitialized = false;
+
+        try
+        {
+            await _messageStore.InitAsync();
+            isInitialized = true;
+        }
+        catch (Exception exception)
+        {
+            if (!HandleProcessingFailure(exception, "initializing the store"))
+            {
+                ThrowIfFaulted();
+            }
+        }
+
+        StartProcessingLoop(isInitialized, cancellationToken);
     }
 
     public void Stop()
     {
-        _isStopped = true;
+        _stopSource.Cancel();
+    }
+
+    public Task StopAsync()
+    {
+        Stop();
+
+        return _processingTask;
     }
 
     public void Dispose()
@@ -186,84 +229,127 @@ public sealed class EdgeQueue : IEdgeQueue
         _processedMessages += (ulong) idsToDelete.Length;
     }
 
-    private async Task ProcessBufferAsync(CancellationToken cancellationToken)
+    private void StartProcessingLoop(bool isInitialized, CancellationToken cancellationToken)
     {
-        await _messageStore.InitAsync();
+        var loopSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopSource.Token);
 
-        while (!(cancellationToken.IsCancellationRequested || _isStopped))
+        _processingTask = Task.Run(() => ProcessBufferAsync(loopSource, isInitialized));
+    }
+
+    private async Task ProcessBufferAsync(CancellationTokenSource loopSource, bool isInitialized)
+    {
+        using var _ = loopSource;
+
+        var cancellationToken = loopSource.Token;
+        var isFirstIteration = true;
+
+        while (!cancellationToken.IsCancellationRequested)
         {
-            await _semaphore.WaitAsync(cancellationToken);
-
             try
             {
-                await PersistIncomingMessagesAsync(cancellationToken);
+                if (!isFirstIteration)
+                {
+                    await Task.Delay(_configuration.EdgeProcessingMessagesDelayMs, cancellationToken);
+                }
+
+                isFirstIteration = false;
+
+                if (!isInitialized)
+                {
+                    await _messageStore.InitAsync();
+                    isInitialized = true;
+                }
+
+                await _semaphore.WaitAsync(cancellationToken);
+
+                try
+                {
+                    await PersistIncomingMessagesAsync(cancellationToken);
+                }
+                finally
+                {
+                    _semaphore.Release();
+                }
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                _semaphore.Release();
+                break;
+            }
+            catch (Exception exception)
+            {
+                if (!HandleProcessingFailure(exception, isInitialized ? "storing incoming messages" : "initializing the store"))
+                {
+                    break;
+                }
             }
         }
     }
 
     private async Task PersistIncomingMessagesAsync(CancellationToken cancellationToken)
     {
-        await Task.Delay(_configuration.EdgeProcessingMessagesDelayMs, cancellationToken);
-
         if (_messageStore.IsFull)
         {
             return;
         }
 
-        var messagesToStore = await ExtractIncomingMessagesAsync(cancellationToken);
+        var incomingMessages = await _inputBuffer.PeekAllAsync(cancellationToken);
 
-        if (!messagesToStore.Any())
+        if (incomingMessages.IsEmpty)
         {
             return;
         }
 
-        await StoreIncomingMessagesAsync(messagesToStore);
-    }
-
-    private async Task<ImmutableArray<StoreMessage>> ExtractIncomingMessagesAsync(CancellationToken cancellationToken)
-    {
-        var incomingMessages = await _inputBuffer.ReadAllAsync(cancellationToken);
-
-        return incomingMessages
+        var messagesToStore = incomingMessages
             .Select(incomingMessage => new StoreMessage
             {
                 Payload = incomingMessage.Payload,
                 Headers = incomingMessage.Headers
             })
             .ToImmutableArray();
+
+        if (!await _messageStore.AddMessagesAsync(messagesToStore))
+        {
+            return;
+        }
+
+        await _inputBuffer.RemoveAsync(incomingMessages.Length, CancellationToken.None);
+
+        _messagesIn.AddEvents((uint) messagesToStore.Length);
     }
 
-    private async Task StoreIncomingMessagesAsync(ImmutableArray<StoreMessage> messagesToStore)
+    private bool HandleProcessingFailure(Exception exception, string stage)
     {
-        bool added;
+        Interlocked.Increment(ref _processingErrors);
 
-        try
+        if (_configuration.StoreFailureMode == StoreFailureMode.ThrowException)
         {
-            added = await _messageStore.AddMessagesAsync(messagesToStore);
-        }
-        catch
-        {
-            if (_configuration.ConstraintViolationMode == ConstraintViolationMode.ThrowException)
-            {
-                throw new EdgeQueueException("Failed to store incoming messages");
-            }
+            Volatile.Write(ref _fault, exception);
 
-            added = false;
+            _logger.LogCritical(exception, "Queue {QueueName} is faulted: {Stage} failed, new messages are rejected", Name, stage);
+
+            return false;
         }
 
-        if (added)
+        _logger.LogError(exception, "Queue {QueueName}: {Stage} failed, retrying", Name, stage);
+
+        return true;
+    }
+
+    private void ThrowIfFaulted()
+    {
+        var fault = Volatile.Read(ref _fault);
+
+        if (fault is not null)
         {
-            _messagesIn.AddEvents((uint) messagesToStore.Length);
+            throw new EdgeQueueFaultedException($"The queue {Name} is faulted and does not accept messages", fault);
         }
     }
 
     public string Name => _configuration.Name;
 
-    public Metrics Metrics => new Metrics
+    public bool IsFaulted => Volatile.Read(ref _fault) is not null;
+
+    public Metrics Metrics => new()
     {
         MessageCount = _messageStore.MessageCount,
         MaxMessageCount = _messageStore.MaxMessageCount,
@@ -275,6 +361,8 @@ public sealed class EdgeQueue : IEdgeQueue
         MaxBufferMessageSizeBytes = _inputBuffer.MaxMessageSizeBytes,
         CurrentCurrentId = _messageStore.CurrentId,
         ProcessedMessages = _processedMessages,
+        ProcessingErrors = Interlocked.Read(ref _processingErrors),
+        IsFaulted = IsFaulted,
         MessagesInPerSecond = _messagesIn.CurrentEventsPerSecond(),
         MessagesOutPerSecond = _messagesOut.CurrentEventsPerSecond()
     };

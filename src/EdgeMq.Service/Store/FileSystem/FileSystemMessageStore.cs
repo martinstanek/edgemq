@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
@@ -13,7 +12,7 @@ namespace EdgeMq.Service.Store.FileSystem;
 
 public sealed class FileSystemMessageStore : IMessageStore
 {
-    private readonly ConcurrentDictionary<ulong, FileInfo> _messages = [];
+    private readonly SortedDictionary<ulong, FileInfo> _messages = [];
     private readonly MessageStoreConfiguration _configuration;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private ulong _currentCount;
@@ -60,9 +59,7 @@ public sealed class FileSystemMessageStore : IMessageStore
                 _currentCount++;
             }
 
-            _currentId = !_messages.IsEmpty
-                ? _messages.Max(m => m.Key)
-                : 0;
+            _currentId = GetHighestId();
         }
         finally
         {
@@ -86,19 +83,31 @@ public sealed class FileSystemMessageStore : IMessageStore
                 return false;
             }
 
-            foreach (var m in messages)
+            var idBeforeBatch = _currentId;
+            var writtenIds = new List<ulong>(messages.Length);
+
+            try
             {
-                _currentId++;
+                foreach (var m in messages)
+                {
+                    _currentId++;
 
-                var path = Path.Combine(_configuration.Path, _currentId.ToString());
+                    var path = Path.Combine(_configuration.Path, _currentId.ToString());
 
-                await File.WriteAllBytesAsync(path, StoreMessageBinaryConverter.FromStoreMessage(m));
+                    await File.WriteAllBytesAsync(path, StoreMessageBinaryConverter.FromStoreMessage(m));
 
-                var info = new FileInfo(path);
+                    var info = new FileInfo(path);
 
-                _messages.TryAdd(_currentId, info);
-                _currentSize += (ulong) info.Length;
-                _currentCount++;
+                    _messages.TryAdd(_currentId, info);
+                    _currentSize += (ulong) info.Length;
+                    _currentCount++;
+                    writtenIds.Add(_currentId);
+                }
+            }
+            catch
+            {
+                RollBackBatch(writtenIds, idBeforeBatch);
+                throw;
             }
         }
         finally
@@ -122,12 +131,13 @@ public sealed class FileSystemMessageStore : IMessageStore
         }
 
         var result = new List<Message>();
-        var files = _messages.Take((int) batchSize);
 
         await _semaphore.WaitAsync();
 
         try
         {
+            var files = _messages.Take((int) batchSize).ToArray();
+
             foreach (var file in files)
             {
                 var bytes = await File.ReadAllBytesAsync(file.Value.FullName);
@@ -162,6 +172,8 @@ public sealed class FileSystemMessageStore : IMessageStore
 
         try
         {
+            var highestIdDeleted = false;
+
             foreach (var messageId in messageIds)
             {
                 if (!_messages.TryGetValue(messageId, out var info))
@@ -169,21 +181,54 @@ public sealed class FileSystemMessageStore : IMessageStore
                     continue;
                 }
 
+                highestIdDeleted |= messageId == _currentId;
+
                 File.Delete(info.FullName);
 
-                _messages.Remove(messageId, out _);
+                _messages.Remove(messageId);
                 _currentCount--;
                 _currentSize -= (ulong) info.Length;
             }
 
-            _currentId = !_messages.IsEmpty
-                ? _messages.Max(m => m.Key)
-                : 0;
+            if (highestIdDeleted)
+            {
+                _currentId = GetHighestId();
+            }
         }
         finally
         {
             _semaphore.Release();
         }
+    }
+
+    private void RollBackBatch(List<ulong> writtenIds, ulong idBeforeBatch)
+    {
+        foreach (var id in writtenIds)
+        {
+            if (!_messages.Remove(id, out var info))
+            {
+                continue;
+            }
+
+            File.Delete(info.FullName);
+
+            _currentCount--;
+            _currentSize -= (ulong) info.Length;
+        }
+
+        var failedPath = Path.Combine(_configuration.Path, (idBeforeBatch + (ulong) writtenIds.Count + 1).ToString());
+
+        if (File.Exists(failedPath))
+        {
+            File.Delete(failedPath);
+        }
+
+        _currentId = idBeforeBatch;
+    }
+
+    private ulong GetHighestId()
+    {
+        return _messages.Count == 0 ? 0 : _messages.Keys.Last();
     }
 
     public bool IsFull => _currentCount >= _configuration.MaxMessageCount || _currentSize >= _configuration.MaxMessageSizeBytes;

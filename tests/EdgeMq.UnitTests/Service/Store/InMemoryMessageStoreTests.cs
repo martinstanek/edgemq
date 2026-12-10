@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using EdgeMq.Service.Configuration;
@@ -155,6 +156,25 @@ public sealed class InMemoryMessageStoreTests
     }
 
     [Fact]
+    public async Task ReadMessages_AfterDeletesAndMoreAdds_ReturnedInFifoOrder()
+    {
+        var store = new InMemoryMessageStore(new MessageStoreConfiguration());
+
+        await store.InitAsync();
+        await store.AddMessagesAsync(NumberedMessages(from: 0, count: 100));
+
+        var oldest = await store.ReadMessagesAsync(batchSize: 90);
+        await store.DeleteMessagesAsync(oldest.Select(m => m.Id).ToImmutableArray());
+        await store.AddMessagesAsync(NumberedMessages(from: 100, count: 100));
+
+        var messages = await store.ReadMessagesAsync(batchSize: 20);
+
+        messages.Select(m => m.Payload).ShouldBe(Enumerable.Range(90, 20).Select(i => i.ToString()));
+        messages.Select(m => m.Id).ShouldBeInOrder(SortDirection.Ascending);
+        store.MessageCount.ShouldBe((ulong) 110);
+    }
+
+    [Fact]
     public async Task ReadMessages_BatchIsZero_EmptyArrayReturned()
     {
         var config = new MessageStoreConfiguration();
@@ -165,5 +185,12 @@ public sealed class InMemoryMessageStoreTests
         var messages = await store.ReadMessagesAsync(batchSize: 0);
 
         messages.ShouldBeEmpty();
+    }
+
+    private static ImmutableArray<StoreMessage> NumberedMessages(int from, int count)
+    {
+        return Enumerable.Range(from, count)
+            .Select(i => new StoreMessage { Payload = i.ToString() })
+            .ToImmutableArray();
     }
 }

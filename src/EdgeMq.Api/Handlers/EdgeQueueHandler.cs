@@ -12,6 +12,7 @@ using Ardalis.GuardClauses;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Service;
+using EdgeMq.Service.Exceptions;
 
 namespace EdgeMq.Api.Handlers;
 
@@ -59,7 +60,16 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             .Where(p => p.Key.StartsWith(EdgeHeaderPrefix))
             .ToDictionary(k => k.Key.Replace(EdgeHeaderPrefix, string.Empty), v => v.Value);
 
-        var added = await _queueManager[queueName].EnqueueAsync(rawContent, headers, CancellationToken.None);
+        bool added;
+
+        try
+        {
+            added = await _queueManager[queueName].EnqueueAsync(rawContent, headers, CancellationToken.None);
+        }
+        catch (EdgeQueueFaultedException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
 
         return !added && _configuration.ConstraintsMode == QueueApiConstraintsMode.Fail
             ? Results.UnprocessableEntity()
@@ -168,6 +178,8 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             BufferMessagesSizePressure = SafeDivide(queue.Metrics.BufferMessageSizeBytes, queue.Metrics.MaxBufferMessageSizeBytes),
             MessagesInPerSecond = queue.Metrics.MessagesInPerSecond,
             MessagesOutPerSecond = queue.Metrics.MessagesOutPerSecond,
+            ProcessingErrors = queue.Metrics.ProcessingErrors,
+            IsFaulted = queue.Metrics.IsFaulted,
         };
     }
 

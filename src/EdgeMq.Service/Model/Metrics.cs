@@ -22,6 +22,10 @@ public sealed record Metrics
 
     public required ulong ProcessedMessages { get; init; }
 
+    public ulong ProcessingErrors { get; init; }
+
+    public bool IsFaulted { get; init; }
+
     public required double MessagesInPerSecond { get; init; }
 
     public required double MessagesOutPerSecond { get; init; }

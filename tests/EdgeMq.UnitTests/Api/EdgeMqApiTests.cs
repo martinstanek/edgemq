@@ -12,6 +12,8 @@ using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Client;
 using EdgeMq.Client.Exceptions;
+using EdgeMq.Service.Exceptions;
+using EdgeMq.UnitTests.Support;
 using Shouldly;
 using Xunit;
 
@@ -366,7 +368,7 @@ public sealed class EdgeMqApiTests
         await client.EnqueueAsync(queueName, payload);
         await client.EnqueueAsync(queueName, payload);
 
-        var messages = await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        var messages = await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         await client.AcknowledgeAsync(queueName, messages.First().BatchId);
 
@@ -503,17 +505,17 @@ public sealed class EdgeMqApiTests
         var client = context.GetClient();
 
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var exception = await Should.ThrowAsync<EdgeClientException>(() => client.EnqueueAsync(queueName, payload));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
 
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var stats = await client.GetMetricsAsync(queueName);
 
@@ -539,17 +541,17 @@ public sealed class EdgeMqApiTests
         var client = context.GetClient();
 
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
         await client.EnqueueAsync(queueName, payload);
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var exception = await Should.ThrowAsync<EdgeClientException>(() => client.EnqueueAsync(queueName, payload));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
 
-        await EdgeMqApiTestsContext.PeekUntilPeekedAsync(client, queueName, batchSize: 100);
+        await context.PeekUntilPeekedAsync(queueName, batchSize: 100);
 
         var stats = await client.GetMetricsAsync(queueName);
 
@@ -623,7 +625,7 @@ public sealed class EdgeMqApiTests
         await Task.Delay(TimeSpan.FromSeconds(1), token);
 
         var statsQueue = await client.GetMetricsAsync(queueName);
-        
+
         await client.DequeueAsync(queueName, batchSize: 100, timeOut, messages =>
         {
             messages.Length.ShouldBe(3);
@@ -653,11 +655,111 @@ public sealed class EdgeMqApiTests
         queues.Queues.Single().StoreMode.ShouldBe(storeMode.ToString());
     }
 
+    [Theory]
+    [InlineData("Fail", QueueApiFailureMode.Fail)]
+    [InlineData("Ignore", QueueApiFailureMode.Ignore)]
+    [InlineData("fail", QueueApiFailureMode.Fail)]
+    [InlineData("", QueueApiFailureMode.Ignore)]
+    [InlineData("nonsense", QueueApiFailureMode.Ignore)]
+    [InlineData("ThrowException", QueueApiFailureMode.Ignore)]
+    public void ReadFromEnvironment_StoreFailureMode_Parsed(string value, QueueApiFailureMode expected)
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareStoreFailureMode(value);
+
+        var configuration = EdgeMqServerConfiguration.ReadFromEnvironment();
+
+        configuration.StoreFailureMode.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Start_StrictMode_StorePathUnusable_ServerFailsToStart()
+    {
+        var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables(storeMode: QueueStoreMode.FileSystem, storeFailureMode: QueueApiFailureMode.Fail);
+        context.BlockStorePath();
+
+        var exception = ExceptionsHelper.RecordException(() => context.GetClient());
+
+        exception.ShouldNotBeNull();
+
+        ExceptionsHelper.Flatten(exception).OfType<EdgeQueueFaultedException>().ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task Start_IgnoreMode_StorePathUnusable_ServerStartsAndReportsErrors()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables(storeMode: QueueStoreMode.FileSystem, storeFailureMode: QueueApiFailureMode.Ignore);
+        context.BlockStorePath();
+
+        var client = context.GetClient();
+        var metrics = await context.WaitForMetricsAsync("default", m => m.ProcessingErrors > 0);
+
+        client.ShouldNotBeNull();
+        metrics.IsFaulted.ShouldBeFalse();
+        metrics.ProcessingErrors.ShouldBeGreaterThan((ulong) 0);
+    }
+
+    [Fact]
+    public async Task Enqueue_StrictMode_StoreFails_QueueFaultedAndReturns503()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables(storeMode: QueueStoreMode.FileSystem, storeFailureMode: QueueApiFailureMode.Fail);
+
+        var client = context.GetClient();
+
+        context.BreakQueueDirectory(queueName);
+
+        var accepted = await client.EnqueueAsync(queueName, "first");
+        var metrics = await context.WaitForMetricsAsync(queueName, m => m.IsFaulted);
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.EnqueueAsync(queueName, "second"));
+
+        accepted.Added.ShouldBeTrue();
+        metrics.IsFaulted.ShouldBeTrue();
+        metrics.ProcessingErrors.ShouldBe((ulong) 1);
+        metrics.BufferMessageCount.ShouldBe((ulong) 1);
+        exception.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task Enqueue_IgnoreMode_StoreFailsThenRecovers_MessageIsNotLost()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables(storeMode: QueueStoreMode.FileSystem, storeFailureMode: QueueApiFailureMode.Ignore);
+
+        var client = context.GetClient();
+
+        context.BreakQueueDirectory(queueName);
+
+        await client.EnqueueAsync(queueName, "survivor");
+        await context.WaitForMetricsAsync(queueName, m => m.ProcessingErrors > 0);
+
+        context.RepairQueueDirectory(queueName);
+
+        var metrics = await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 1);
+        var messages = await client.DequeueAsync(queueName, batchSize: 10);
+
+        metrics.IsFaulted.ShouldBeFalse();
+        metrics.BufferMessageCount.ShouldBe((ulong) 0);
+        messages.Select(m => m.Payload).ShouldBe(["survivor"]);
+    }
+
     private sealed class EdgeMqApiTestsContext : IDisposable
     {
         private const EnvironmentVariableTarget EdgeTarget = EnvironmentVariableTarget.Process;
-
         private readonly string _storePath = Path.Combine(Path.GetTempPath(), "edgemq-tests", Guid.NewGuid().ToString("N"));
+        private IEdgeMqClient? _client;
 
         internal IEdgeMqClient GetClient()
         {
@@ -671,24 +773,9 @@ public sealed class EdgeMqApiTests
 
             var httpClient = application.CreateClient();
 
+            _client = new EdgeMqClient(httpClient, configuration);
 
-            return new EdgeMqClient(httpClient, configuration);
-        }
-
-        internal static async Task<ImmutableArray<QueueRawMessage>> PeekUntilPeekedAsync(
-            IEdgeMqClient queue,
-            string queueName,
-            int batchSize)
-        {
-            var tokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var messages = new List<QueueRawMessage>();
-
-            while (messages.Count == 0 | !tokenSource.IsCancellationRequested)
-            {
-                messages = (await queue.PeekAsync(queueName, batchSize)).ToList();
-            }
-
-            return messages.ToImmutableArray();
+            return _client;
         }
 
         internal void DeclareVariables(
@@ -700,7 +787,8 @@ public sealed class EdgeMqApiTests
             byte maxMessagesBufferSizeBytes = 100,
             byte maxPayloadSize = 10,
             bool ignoreConstraintsViolation = true,
-            QueueStoreMode storeMode = QueueStoreMode.InMemory)
+            QueueStoreMode storeMode = QueueStoreMode.InMemory,
+            QueueApiFailureMode storeFailureMode = QueueApiFailureMode.Ignore)
         {
             var constraintMode = ignoreConstraintsViolation
                 ? QueueApiConstraintsMode.Ignore
@@ -716,6 +804,73 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqConstraintsMode, constraintMode.ToString(), EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreMode, storeMode.ToString(), EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, _storePath, EdgeTarget);
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, storeFailureMode.ToString(), EdgeTarget);
+        }
+
+        internal void DeclareStoreFailureMode(string value)
+        {
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, value, EdgeTarget);
+        }
+
+        internal void BlockStorePath()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
+            File.WriteAllText(_storePath, "not a directory");
+        }
+
+        internal void BreakQueueDirectory(string queueName)
+        {
+            var queuePath = Path.Combine(_storePath, queueName);
+
+            Directory.Delete(queuePath, recursive: true);
+            File.WriteAllText(queuePath, "not a directory");
+        }
+
+        internal void RepairQueueDirectory(string queueName)
+        {
+            var queuePath = Path.Combine(_storePath, queueName);
+
+            File.Delete(queuePath);
+            Directory.CreateDirectory(queuePath);
+        }
+
+        internal async Task<QueueMetrics> WaitForMetricsAsync(string queueName, Func<QueueMetrics, bool> condition)
+        {
+            if (_client is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            var metrics = await _client.GetMetricsAsync(queueName);
+
+            while (!condition(metrics) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50);
+                metrics = await _client.GetMetricsAsync(queueName);
+            }
+
+            condition(metrics).ShouldBeTrue();
+
+            return metrics;
+        }
+
+        internal async Task<ImmutableArray<QueueRawMessage>> PeekUntilPeekedAsync(string queueName, int batchSize)
+        {
+            if (_client is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            var tokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var messages = new List<QueueRawMessage>();
+
+            while (messages.Count == 0 | !tokenSource.IsCancellationRequested)
+            {
+                messages = (await _client.PeekAsync(queueName, batchSize)).ToList();
+            }
+
+            return messages.ToImmutableArray();
         }
 
         private static void RemoveVariables()
@@ -730,6 +885,7 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqConstraintsMode, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreMode, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, string.Empty, EdgeTarget);
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, string.Empty, EdgeTarget);
         }
 
         public void Dispose()
@@ -738,6 +894,11 @@ public sealed class EdgeMqApiTests
 
             try
             {
+                if (File.Exists(_storePath))
+                {
+                    File.Delete(_storePath);
+                }
+
                 if (Directory.Exists(_storePath))
                 {
                     Directory.Delete(_storePath, recursive: true);

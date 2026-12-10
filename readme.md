@@ -71,6 +71,7 @@ services:
       - EDGEMQ_QUEUES=queue1, queue2
       - EDGEMQ_STOREMODE=FileSystem
       - EDGEMQ_CONSTRAINTSMODE=Ignore
+      - EDGEMQ_STOREFAILUREMODE=Ignore
       - EDGEMQ_MAXCOUNT=100000
       - EDGEMQ_MAXSIZEBYTES=10485760
       - EDGEMQ_MAXBUFFERCOUNT=1000
@@ -87,6 +88,19 @@ volumes:
 ```
 
 When no env. vars provided, the server will default to InMemory mode without any API key.
+
+### Store failures
+
+`EDGEMQ_STOREFAILUREMODE` controls what happens when a queue cannot persist incoming messages (e.g. the disk is full or the queue folder is not writable):
+
+- `Ignore` (default): the error is logged and counted in the queue stats (`processingErrors`), the messages stay in the input buffer and storing is retried. Once the buffer is full, new messages are rejected by the input constraints.
+- `Fail`: the queue is faulted. The server does not start if a store cannot be initialized, and once a write fails, the queue rejects new messages with `503 Service Unavailable` and reports `isFaulted` in its stats. Messages already stored can still be dequeued. Restart the server once the cause is fixed.
+
+Values are case-insensitive; the server refuses to start on any other value.
+
+Reaching the configured limits (`EDGEMQ_MAXCOUNT`, `EDGEMQ_MAXSIZEBYTES`) is not a store failure: incoming messages wait in the input buffer until space is freed, and once the buffer is full, new messages are handled according to `EDGEMQ_CONSTRAINTSMODE`.
+
+Note that the server confirms an enqueue once the message is in the in-memory input buffer, before it is written to the store.
 
 ### Testing
 

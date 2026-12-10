@@ -331,10 +331,117 @@ public sealed class FileSystemMessageStoreTests
         store.IsFull.ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task ReadMessages_AfterDeletesAndMoreAdds_ReturnedInFifoOrder()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 0, count: 100);
+        await context.DeleteOldestAsync(count: 90);
+        await context.AddNumberedMessagesAsync(from: 100, count: 100);
+
+        var messages = await store.ReadMessagesAsync(batchSize: 20);
+
+        messages.Select(m => m.Payload).ShouldBe(context.NumberedPayloads(from: 90, count: 20));
+        messages.Select(m => m.Id).ShouldBeInOrder(SortDirection.Ascending);
+    }
+
+    [Fact]
+    public async Task ReadMessages_AfterRestart_ReturnedInFifoOrder()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await context.AddNumberedMessagesAsync(from: 0, count: 100);
+        await context.DeleteOldestAsync(count: 90);
+        await context.AddNumberedMessagesAsync(from: 100, count: 100);
+
+        var restartedStore = context.GetMessageStoreOnSamePath();
+
+        await restartedStore.InitAsync();
+        var messages = await restartedStore.ReadMessagesAsync(batchSize: 20);
+
+        messages.Select(m => m.Payload).ShouldBe(context.NumberedPayloads(from: 90, count: 20));
+        messages.Select(m => m.Id).ShouldBeInOrder(SortDirection.Ascending);
+    }
+
+    [Fact]
+    public async Task AddMessages_WriteFailsMidBatch_BatchRolledBack()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        context.BlockMessageId(2);
+
+        var exception = await context.RecordExceptionAsync(() => store.AddMessagesAsync([
+            new StoreMessage { Payload = "a" },
+            new StoreMessage { Payload = "b" },
+            new StoreMessage { Payload = "c" }]));
+
+        exception.ShouldNotBeNull();
+        store.MessageCount.ShouldBe((ulong) 0);
+        store.MessageSizeBytes.ShouldBe((ulong) 0);
+        store.CurrentId.ShouldBe((ulong) 0);
+        context.MessageFileExists(1).ShouldBeFalse();
+        (await store.ReadMessagesAsync()).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AddMessages_RetryAfterRolledBackBatch_StoredOnceInOrder()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+        ImmutableArray<StoreMessage> batch = [
+            new StoreMessage { Payload = "a" },
+            new StoreMessage { Payload = "b" },
+            new StoreMessage { Payload = "c" }];
+
+        await store.InitAsync();
+        context.BlockMessageId(2);
+        await context.RecordExceptionAsync(() => store.AddMessagesAsync(batch));
+        context.UnblockMessageId(2);
+
+        var added = await store.AddMessagesAsync(batch);
+        var messages = await store.ReadMessagesAsync();
+
+        added.ShouldBeTrue();
+        messages.Select(m => m.Payload).ShouldBe(["a", "b", "c"]);
+        messages.Select(m => m.Id).ShouldBe([1UL, 2UL, 3UL]);
+        store.MessageCount.ShouldBe((ulong) 3);
+    }
+
+    [Fact]
+    public async Task AddMessages_WriteFailsInLaterBatch_EarlierBatchesKept()
+    {
+        using var context = new FileSystemMessageStoreTestsContext();
+        var store = context.GetMessageStore();
+
+        await store.InitAsync();
+        await store.AddMessagesAsync([new StoreMessage { Payload = "kept" }]);
+        context.BlockMessageId(3);
+
+        var exception = await context.RecordExceptionAsync(() => store.AddMessagesAsync([
+            new StoreMessage { Payload = "x" },
+            new StoreMessage { Payload = "y" }]));
+
+        var messages = await store.ReadMessagesAsync();
+
+        exception.ShouldNotBeNull();
+        messages.Select(m => m.Payload).ShouldBe(["kept"]);
+        store.MessageCount.ShouldBe((ulong) 1);
+        store.CurrentId.ShouldBe((ulong) 1);
+        context.MessageFileExists(2).ShouldBeFalse();
+    }
+
     private sealed class FileSystemMessageStoreTestsContext : IDisposable
     {
         private MessageStoreConfiguration _config = MessageStoreConfiguration.Default;
         private string _path = string.Empty;
+        private IMessageStore? _store;
 
         public IMessageStore GetMessageStore()
         {
@@ -349,13 +456,16 @@ public sealed class FileSystemMessageStoreTests
             };
 
             _path = _config.Path;
+            _store = new FileSystemMessageStore(_config);
 
-            return new FileSystemMessageStore(_config);
+            return _store;
         }
 
         public IMessageStore GetMessageStoreOnSamePath()
         {
-            return new FileSystemMessageStore(_config);
+            _store = new FileSystemMessageStore(_config);
+
+            return _store;
         }
 
         public void Dispose()
@@ -363,6 +473,66 @@ public sealed class FileSystemMessageStoreTests
             if (Directory.Exists(_path))
             {
                 Directory.Delete(_path, recursive: true);
+            }
+        }
+
+        public Task AddNumberedMessagesAsync(int from, int count)
+        {
+            if (_store is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            var messages = NumberedPayloads(from, count)
+                .Select(payload => new StoreMessage { Payload = payload })
+                .ToImmutableArray();
+
+            return _store.AddMessagesAsync(messages);
+        }
+
+        public async Task DeleteOldestAsync(uint count)
+        {
+            if (_store is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            var oldest = await _store.ReadMessagesAsync(count);
+
+            await _store.DeleteMessagesAsync(oldest.Select(m => m.Id).ToImmutableArray());
+        }
+
+        public string[] NumberedPayloads(int from, int count)
+        {
+            return Enumerable.Range(from, count).Select(i => i.ToString()).ToArray();
+        }
+
+        public void BlockMessageId(ulong id)
+        {
+            Directory.CreateDirectory(Path.Combine(_path, id.ToString()));
+        }
+
+        public void UnblockMessageId(ulong id)
+        {
+            Directory.Delete(Path.Combine(_path, id.ToString()));
+        }
+
+        public bool MessageFileExists(ulong id)
+        {
+            return File.Exists(Path.Combine(_path, id.ToString()));
+        }
+
+        public async Task<Exception?> RecordExceptionAsync(Func<Task> action)
+        {
+            try
+            {
+                await action();
+
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
             }
         }
     }

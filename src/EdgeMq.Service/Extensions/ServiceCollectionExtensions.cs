@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
-using EdgeMq.Service.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using EdgeMq.Service.Configuration;
 
 namespace EdgeMq.Service.Extensions;
 
@@ -10,13 +11,19 @@ public static class ServiceCollectionExtensions
         this IServiceCollection services,
         ImmutableArray<EdgeQueueConfiguration> queueConfigs)
     {
-        var manager = new QueueManager();
-
-        foreach (var queueConfig in queueConfigs)
+        return services.AddSingleton(serviceProvider =>
         {
-            manager.AddQueue(queueConfig);
-        }
+            var loggerFactory = serviceProvider.GetService<ILoggerFactory>();
+            var manager = loggerFactory is not null
+                ? new QueueManager(loggerFactory)
+                : new QueueManager();
 
-        return services.AddSingleton(manager);
+            foreach (var queueConfig in queueConfigs)
+            {
+                manager.AddQueue(queueConfig);
+            }
+
+            return manager;
+        });
     }
 }

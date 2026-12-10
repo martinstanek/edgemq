@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Api.Handlers;
+using EdgeMq.Api.Mapping;
 using EdgeMq.Api.Services;
 using EdgeMq.Api.Serialization;
 using EdgeMq.Service.Extensions;
@@ -50,9 +51,9 @@ public static class ServiceCollectionExtensions
                 Path = Path.Combine(serverConfig.Path, queue),
                 MaxMessageCount = serverConfig.MaxMessageCount,
                 MaxMessageSizeBytes = serverConfig.MaxMessageSizeBytes,
-                DefaultBatchSize = serverConfig.DefaultBatchSize
+                DefaultBatchSize = serverConfig.DefaultBatchSize,
             },
-            ConstraintViolationMode = ConstraintViolationMode.Ignore
+            StoreFailureMode = serverConfig.StoreFailureMode.ToFailureMode()
         };
     }
 }
