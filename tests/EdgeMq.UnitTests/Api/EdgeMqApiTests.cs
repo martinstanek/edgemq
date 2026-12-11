@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -216,6 +217,42 @@ public sealed class EdgeMqApiTests
 
         messages.First().Headers["key1"].ShouldBe("value1");
         messages.First().Headers["key2"].ShouldBe("value2");
+    }
+
+    [Fact]
+    public async Task Enqueue_HeaderPrefixInAnyLetterCase_HeadersStored()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+
+        context.GetClient();
+
+        await context.EnqueueRawAsync(queueName, "hallo", ("x-edgemq-origin", "plc-1"), ("X-EDGEMQ-line", "2"), ("X-Other", "ignored"));
+
+        var messages = await context.PeekUntilPeekedAsync(queueName, batchSize: 10);
+
+        messages.Single().Headers.ShouldBe(new Dictionary<string, string> { { "origin", "plc-1" }, { "line", "2" } }, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task Enqueue_HeaderNameRepeatsPrefix_OnlyLeadingPrefixRemoved()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+
+        context.GetClient();
+
+        await context.EnqueueRawAsync(queueName, "hallo", ("X-EdgeMq-X-EdgeMq-origin", "plc-1"));
+
+        var messages = await context.PeekUntilPeekedAsync(queueName, batchSize: 10);
+
+        messages.Single().Headers.Keys.ShouldBe(["X-EdgeMq-origin"]);
     }
 
     [Theory]
@@ -792,6 +829,7 @@ public sealed class EdgeMqApiTests
         private const EnvironmentVariableTarget EdgeTarget = EnvironmentVariableTarget.Process;
         private readonly string _storePath = Path.Combine(Path.GetTempPath(), "edgemq-tests", Guid.NewGuid().ToString("N"));
         private IEdgeMqClient? _client;
+        private HttpClient? _httpClient;
 
         internal IEdgeMqClient GetClient()
         {
@@ -803,11 +841,31 @@ public sealed class EdgeMqApiTests
             var application = new WebApplicationFactory<Program>()
                 .WithWebHostBuilder(builder => { builder.ConfigureServices(_ => { }); });
 
-            var httpClient = application.CreateClient();
-
-            _client = new EdgeMqClient(httpClient, configuration);
+            _httpClient = application.CreateClient();
+            _client = new EdgeMqClient(_httpClient, configuration);
 
             return _client;
+        }
+
+        internal async Task EnqueueRawAsync(string queueName, string payload, params (string Name, string Value)[] headers)
+        {
+            if (_httpClient is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/queues/{queueName}");
+
+            request.Content = new StringContent(payload);
+
+            foreach (var (name, value) in headers)
+            {
+                request.Headers.Add(name, value);
+            }
+
+            using var response = await _httpClient.SendAsync(request);
+
+            response.EnsureSuccessStatusCode();
         }
 
         internal void DeclareVariables(

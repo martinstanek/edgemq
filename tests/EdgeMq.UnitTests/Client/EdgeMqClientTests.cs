@@ -25,8 +25,8 @@ public sealed class EdgeMqClientTests
         await client.EnqueueAsync("queue", "first", new Dictionary<string, string> { { "origin", "plc-1" } });
         await client.EnqueueAsync("queue", "second");
 
-        context.Requests[0].Headers.ShouldContainKeyAndValue("EDGQ_origin", "plc-1");
-        context.Requests[1].Headers.Keys.ShouldNotContain("EDGQ_origin");
+        context.Requests[0].Headers.ShouldContainKeyAndValue("X-EdgeMq-origin", "plc-1");
+        context.Requests[1].Headers.Keys.ShouldNotContain("X-EdgeMq-origin");
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class EdgeMqClientTests
             client.EnqueueAsync("queue", $"payload-{i}", new Dictionary<string, string> { { "index", $"{i}" } })));
 
         context.Requests.Count.ShouldBe(50);
-        context.Requests.ShouldAllBe(r => r.Headers["EDGQ_index"] == r.Body.Replace("payload-", string.Empty));
+        context.Requests.ShouldAllBe(r => r.Headers["X-EdgeMq-index"] == r.Body.Replace("payload-", string.Empty));
     }
 
     [Fact]

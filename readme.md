@@ -23,6 +23,8 @@ var edgeMqClient = new EdgeMqClient(httpClient, config);
 await edgeMqClient.EnqueueAsync("test-queue", "hello world!", CancellationToken.None);
 ```
 
+Message headers travel as HTTP headers named `X-EdgeMq-<key>`. The server matches the prefix in any letter case. Behind an HTTP/2 proxy, header names arrive in lower case, so use lower-case keys if their case matters.
+
 ### Consumer
 
 ```csharp

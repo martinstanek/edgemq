@@ -17,7 +17,7 @@ namespace EdgeMq.Api.Handlers;
 
 public sealed class EdgeQueueHandler : IEdgeQueueHandler
 {
-    private const string EdgeHeaderPrefix = "EDGQ_";
+    private const string EdgeHeaderPrefix = "X-EdgeMq-";
 
     private readonly EdgeMqServerConfiguration _configuration;
     private readonly QueueManager _queueManager;
@@ -55,9 +55,8 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         using var reader = new StreamReader(request.Body, encoding: Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
         var rawContent = await reader.ReadToEndAsync();
         var headers = request.Headers
-            .ToDictionary(k => k.Key, v => v.Value.FirstOrDefault() ?? string.Empty)
-            .Where(p => p.Key.StartsWith(EdgeHeaderPrefix))
-            .ToDictionary(k => k.Key.Replace(EdgeHeaderPrefix, string.Empty), v => v.Value);
+            .Where(h => h.Key.StartsWith(EdgeHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(h => h.Key[EdgeHeaderPrefix.Length..], h => h.Value.FirstOrDefault() ?? string.Empty);
 
         bool added;
 

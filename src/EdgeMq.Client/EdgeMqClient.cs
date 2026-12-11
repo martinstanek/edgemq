@@ -16,7 +16,7 @@ namespace EdgeMq.Client;
 
 public sealed class EdgeMqClient : IEdgeMqClient
 {
-    private const string EdgeHeaderPrefix = "EDGQ_";
+    private const string EdgeHeaderPrefix = "X-EdgeMq-";
     private const string EdgeQueueUrlRoot = "/v1/queues";
     private const string EdgeApiKeyHeader = "X-Api-Key";
 
