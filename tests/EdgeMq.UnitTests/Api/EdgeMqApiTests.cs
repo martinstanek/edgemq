@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Net.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Service.Configuration;
@@ -68,7 +67,7 @@ public sealed class EdgeMqApiTests
 
         var client = context.GetClient();
 
-        var exception = await Should.ThrowAsync<HttpRequestException>(() => client.PeekAsync(queueName, 10));
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.PeekAsync(queueName, 10));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -86,7 +85,7 @@ public sealed class EdgeMqApiTests
 
         var client = context.GetClient(clientConfig);
 
-        var exception = await Should.ThrowAsync<HttpRequestException>(() => client.PeekAsync(queueName, 10));
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.PeekAsync(queueName, 10));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -261,9 +260,9 @@ public sealed class EdgeMqApiTests
         var timeOut = TimeSpan.FromSeconds(5);
         var token = CancellationToken.None;
 
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
 
         await Task.Delay(1000, token);
 
@@ -275,7 +274,7 @@ public sealed class EdgeMqApiTests
 
         }, token);
 
-        var stats = await client.GetMetricsAsync(queueName);
+        var stats = await client.GetMetricsAsync(queueName, token);
 
         stats.MessageCount.ShouldBe((uint) 0);
 
@@ -299,9 +298,9 @@ public sealed class EdgeMqApiTests
         var timeOut = TimeSpan.FromSeconds(5);
         var token = CancellationToken.None;
 
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
 
         await Task.Delay(1000, token);
 
@@ -313,7 +312,7 @@ public sealed class EdgeMqApiTests
 
         }, token);
 
-        var stats = await client.GetMetricsAsync(queueName);
+        var stats = await client.GetMetricsAsync(queueName, token);
 
         stats.MessageCount.ShouldBe((uint) 1);
 
@@ -325,7 +324,7 @@ public sealed class EdgeMqApiTests
 
         }, token);
 
-        stats = await client.GetMetricsAsync(queueName);
+        stats = await client.GetMetricsAsync(queueName, token);
 
         stats.MessageCount.ShouldBe((uint) 0);
     }
@@ -341,7 +340,7 @@ public sealed class EdgeMqApiTests
 
         var client = context.GetClient();
 
-        var exception = await Should.ThrowAsync<HttpRequestException>(() => client.DequeueAsync(queueName, 10));
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.DequeueAsync(queueName, 10));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -359,7 +358,7 @@ public sealed class EdgeMqApiTests
 
         var client = context.GetClient(clientConfig);
 
-        var exception = await Should.ThrowAsync<HttpRequestException>(() => client.DequeueAsync(queueName, 10));
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.DequeueAsync(queueName, 10));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -413,7 +412,7 @@ public sealed class EdgeMqApiTests
 
         var client = context.GetClient();
 
-        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.AcknowledgeAsync(queueName, Guid.NewGuid()));
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.AcknowledgeAsync(queueName, Guid.NewGuid(), CancellationToken.None));
 
         exception.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -639,12 +638,12 @@ public sealed class EdgeMqApiTests
         var timeOut = TimeSpan.FromSeconds(5);
         var token = CancellationToken.None;
 
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
-        await client.EnqueueAsync(queueName, payload);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
+        await client.EnqueueAsync(queueName, payload, token);
         await Task.Delay(TimeSpan.FromSeconds(1), token);
 
-        var statsQueue = await client.GetMetricsAsync(queueName);
+        var statsQueue = await client.GetMetricsAsync(queueName, token);
 
         await client.DequeueAsync(queueName, batchSize: 100, timeOut, messages =>
         {
@@ -654,7 +653,7 @@ public sealed class EdgeMqApiTests
 
         }, token);
 
-        var statsDequeue = await client.GetMetricsAsync(queueName);
+        var statsDequeue = await client.GetMetricsAsync(queueName, token);
 
         statsQueue.MessagesInPerSecond.ShouldBeGreaterThanOrEqualTo(3);
         statsDequeue.MessagesOutPerSecond.ShouldBeGreaterThanOrEqualTo(3);
@@ -880,12 +879,12 @@ public sealed class EdgeMqApiTests
             }
 
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            var metrics = await _client.GetMetricsAsync(queueName);
+            var metrics = await _client.GetMetricsAsync(queueName, CancellationToken.None);
 
             while (!condition(metrics) && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(50);
-                metrics = await _client.GetMetricsAsync(queueName);
+                metrics = await _client.GetMetricsAsync(queueName, CancellationToken.None);
             }
 
             condition(metrics).ShouldBeTrue();
@@ -905,7 +904,7 @@ public sealed class EdgeMqApiTests
 
             while (messages.Count == 0 && !tokenSource.IsCancellationRequested)
             {
-                messages = (await _client.PeekAsync(queueName, batchSize)).ToList();
+                messages = (await _client.PeekAsync(queueName, batchSize, CancellationToken.None)).ToList();
 
                 if (messages.Count == 0)
                 {

@@ -20,7 +20,7 @@ public async Task GetClient_ContainerIsCreated_ClientReturned()
           testQueueName: "my-test-queue", 
           EdgeQueueTestContainer.ImageArchitecture.Amd64);
      
-    var queues = await client.GetQueuesAsync();
+    var queues = await client.GetQueuesAsync(CancellationToken.None);
 
     queues.Queues.ShouldNotBeEmpty();
 }

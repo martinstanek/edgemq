@@ -20,7 +20,7 @@ var httpClient = new HttpClient { BaseAddress = new Uri("http://localhost:2323")
 var config = new EdgeMqClientConfiguration { ApiKey = "123" };
 var edgeMqClient = new EdgeMqClient(httpClient, config);
 
-await edgeMqClient.EnqueueAsync("test-queue", "hello world!");
+await edgeMqClient.EnqueueAsync("test-queue", "hello world!", CancellationToken.None);
 ```
 
 ### Consumer
@@ -130,7 +130,7 @@ public async Task GetClient_ContainerIsCreated_ClientReturned()
             testQueueName: "my-test-queue", 
             EdgeQueueTestContainer.ImageArchitecture.Amd64);
      
-    var queues = await client.GetQueuesAsync();
+    var queues = await client.GetQueuesAsync(CancellationToken.None);
 
     queues.Queues.ShouldNotBeEmpty();
 }
