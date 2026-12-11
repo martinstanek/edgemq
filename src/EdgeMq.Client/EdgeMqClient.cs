@@ -127,17 +127,13 @@ public sealed class EdgeMqClient : IEdgeMqClient
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeOut, TimeSpan.Zero);
 
-        var timeOutSource = new CancellationTokenSource(timeOut);
-        var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeOutSource.Token, cancellationToken);
-        var linkedToken = linkedSource.Token;
-
-        await _semaphore.WaitAsync(linkedToken);
+        await _semaphore.WaitAsync(cancellationToken);
 
         try
         {
             var messages = await PeekAsync(queueName, batchSize);
 
-            await Task.Run(() => process(messages), linkedToken);
+            await Task.Run(() => process(messages), CancellationToken.None).WaitAsync(timeOut, cancellationToken);
 
             if (messages.Length == 0)
             {

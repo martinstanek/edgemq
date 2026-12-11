@@ -134,6 +134,29 @@ public sealed class EdgeMqApiTests
         stats.MessageCount.ShouldBe((uint) 0);
     }
 
+    [Fact]
+    public async Task Dequeue_WithTimeOut_ProcessingSlower_ThrowsAndMessagesStay()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+
+        var client = context.GetClient();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        await client.EnqueueAsync(queueName, "hallo");
+        await context.WaitForMetricsAsync(queueName, m => m.MessageCount == 1);
+
+        await Should.ThrowAsync<TimeoutException>(() => client.DequeueAsync(queueName, 10, TimeSpan.FromMilliseconds(200), _ => Task.Delay(TimeSpan.FromSeconds(5)), CancellationToken.None));
+
+        var stats = await client.GetMetricsAsync(queueName);
+
+        stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(3));
+        stats.MessageCount.ShouldBe((ulong) 1);
+    }
+
     [Theory]
     [InlineData(QueueStoreMode.InMemory)]
     [InlineData(QueueStoreMode.FileSystem)]

@@ -76,21 +76,16 @@ public sealed class EdgeQueue : IEdgeQueue
     public async Task DequeueAsync(uint batchSize, TimeSpan timeOut, Func<ImmutableArray<Message>, Task> process, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeOut, TimeSpan.Zero);
 
         await _semaphore.WaitAsync(cancellationToken);
 
-        var timeOutSource = new CancellationTokenSource(timeOut);
-        var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeOutSource.Token, cancellationToken);
-
         try
         {
-            await NonBlockingPeekAsync(batchSize);
-            await Task.Run(() => process(_peekedMessages.ToImmutableArray()), linkedSource.Token);
+            var messages = await NonBlockingPeekAsync(batchSize);
 
-            if (_peekedMessages.Count != 0)
-            {
-                await NonBlockingAcknowledgeAsync(_currentBatchId);
-            }
+            await Task.Run(() => process(messages), CancellationToken.None).WaitAsync(timeOut, cancellationToken);
+            await NonBlockingAcknowledgeAsync(_currentBatchId);
         }
         finally
         {

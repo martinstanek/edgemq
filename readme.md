@@ -42,6 +42,8 @@ await edgeMqClient.DequeueAsync("test-queue", batch, timeOut: TimeSpan.FromSecon
 }, CancellationToken.None);
 ```
 
+The batch is acknowledged only after the callback completes within `timeOut`. If it takes longer, `DequeueAsync` throws a `TimeoutException`, the batch stays in the queue and is delivered again on the next call. The callback itself is not stopped, so make sure the cloud side can handle a duplicate.
+
 ### Server
 
 ```
