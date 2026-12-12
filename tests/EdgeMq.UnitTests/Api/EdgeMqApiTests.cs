@@ -219,6 +219,78 @@ public sealed class EdgeMqApiTests
         messages.First().Headers["key2"].ShouldBe("value2");
     }
 
+    [Theory]
+    [InlineData("GET", "/v1/queues/unknown?batchSize=10")]
+    [InlineData("GET", "/v1/queues/unknown/peek?batchSize=10")]
+    [InlineData("GET", "/v1/queues/unknown/stats")]
+    [InlineData("POST", "/v1/queues/unknown")]
+    [InlineData("PATCH", "/v1/queues/unknown?batchId=00000000-0000-0000-0000-000000000001")]
+    public async Task UnknownQueue_ReturnsNotFound(string method, string url)
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.GetClient();
+
+        var response = await context.SendRawAsync(method, url);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        response.ContentType.ShouldBe("application/problem+json");
+    }
+
+    [Fact]
+    public async Task UnknownQueue_WrongApiKey_ReturnsUnauthorized()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables(apiKey: "test-key");
+        context.GetClient(new EdgeMqClientConfiguration { ApiKey = "wrong-key" });
+
+        var response = await context.SendRawAsync("GET", "/v1/queues/unknown/peek?batchSize=10");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [InlineData("/v1/queues/default?batchSize=0")]
+    [InlineData("/v1/queues/default?batchSize=-1")]
+    [InlineData("/v1/queues/default/peek?batchSize=0")]
+    [InlineData("/v1/queues/default/peek?batchSize=-1")]
+    public async Task BatchSizeNotPositive_ReturnsBadRequest(string url)
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.GetClient();
+
+        var response = await context.SendRawAsync("GET", url);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        response.ContentType.ShouldBe("application/problem+json");
+    }
+
+    [Fact]
+    public async Task Acknowledge_StaleBatchId_ReturnsConflict()
+    {
+        const string queueName = "default";
+
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+
+        var client = context.GetClient();
+
+        await client.EnqueueAsync(queueName, "hallo");
+        var firstPeek = await context.PeekUntilPeekedAsync(queueName, batchSize: 10);
+        await client.PeekAsync(queueName, 10);
+
+        var exception = await Should.ThrowAsync<EdgeClientException>(() => client.AcknowledgeAsync(queueName, firstPeek.First().BatchId));
+        var stats = await client.GetMetricsAsync(queueName);
+
+        exception.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        stats.MessageCount.ShouldBe((ulong) 1);
+    }
+
     [Fact]
     public async Task Enqueue_HeaderPrefixInAnyLetterCase_HeadersStored()
     {
@@ -845,6 +917,25 @@ public sealed class EdgeMqApiTests
             _client = new EdgeMqClient(_httpClient, configuration);
 
             return _client;
+        }
+
+        internal async Task<(HttpStatusCode StatusCode, string? ContentType)> SendRawAsync(string method, string url)
+        {
+            if (_httpClient is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            using var request = new HttpRequestMessage(new HttpMethod(method), url);
+
+            if (method == "POST")
+            {
+                request.Content = new StringContent("hallo");
+            }
+
+            using var response = await _httpClient.SendAsync(request);
+
+            return (response.StatusCode, response.Content.Headers.ContentType?.MediaType);
         }
 
         internal async Task EnqueueRawAsync(string queueName, string payload, params (string Name, string Value)[] headers)

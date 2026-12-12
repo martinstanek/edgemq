@@ -27,13 +27,16 @@ public static class WebApplicationExtensions
                     [FromQuery] int batchSize,
                     [FromServices] IEdgeQueueHandler handler)
                 => await handler.DequeueAsync(name, apiKey ?? string.Empty, batchSize))
-            .Produces<ImmutableArray<QueueRawMessage>>();
+            .Produces<ImmutableArray<QueueRawMessage>>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapGet("/{name}/stats", async (
                     [FromRoute] string name,
                     [FromServices] IEdgeQueueHandler handler)
                 => await handler.GetMetricsAsync(name))
-            .Produces<QueueMetrics>();
+            .Produces<QueueMetrics>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapGet("/{name}/peek", async (
                     [FromHeader(Name = EdgeApiKeyHeader)] string? apiKey,
@@ -41,7 +44,9 @@ public static class WebApplicationExtensions
                     [FromQuery] int batchSize,
                     [FromServices] IEdgeQueueHandler handler)
                 => await handler.PeekAsync(name, apiKey ?? string.Empty, batchSize))
-            .Produces<ImmutableArray<QueueRawMessage>>();
+            .Produces<ImmutableArray<QueueRawMessage>>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapPatch("/{name}", async (
                     [FromHeader(Name = EdgeApiKeyHeader)] string? apiKey,
@@ -49,7 +54,9 @@ public static class WebApplicationExtensions
                     [FromQuery] Guid batchId,
                     [FromServices] IEdgeQueueHandler handler)
                 => await handler.AcknowledgeAsync(name, apiKey ?? string.Empty, batchId))
-            .Produces(StatusCodes.Status204NoContent);
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         api.MapPost("/{name}", async (
                     [FromHeader(Name = EdgeApiKeyHeader)] string? apiKey,
@@ -57,7 +64,9 @@ public static class WebApplicationExtensions
                     [FromServices] IEdgeQueueHandler handler,
                     HttpRequest request)
                 => await handler.EnqueueAsync(request, name, apiKey ?? string.Empty))
-            .Produces<QueueEnqueueResult>();
+            .Produces<QueueEnqueueResult>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return webApplication;
     }

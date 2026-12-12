@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,6 +73,11 @@ public sealed class QueueManager
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
         return _queues[name];
+    }
+
+    public bool TryGetQueue(string name, [NotNullWhen(true)] out IEdgeQueue? queue)
+    {
+        return _queues.TryGetValue(name, out queue);
     }
 
     public IEdgeQueue this[string name] => GetQueue(name);
