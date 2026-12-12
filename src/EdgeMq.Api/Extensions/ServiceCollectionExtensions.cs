@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Immutable;
@@ -29,6 +30,7 @@ public static class ServiceCollectionExtensions
 
         return services
             .AddSingleton(serverConfig)
+            .AddSingleton(TimeProvider.System)
             .AddQueueManager(queueConfigs)
             .AddSingleton<IEdgeQueueHandler, EdgeQueueHandler>()
             .AddHostedService<QueueService>();

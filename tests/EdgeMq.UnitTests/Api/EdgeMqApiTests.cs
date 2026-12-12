@@ -449,6 +449,22 @@ public sealed class EdgeMqApiTests
     }
 
     [Fact]
+    public async Task GetQueues_ClockAdvanced_UptimeFollowsClock()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+
+        var client = context.GetClient();
+
+        await client.GetQueuesAsync();
+        context.AdvanceClock(TimeSpan.FromSeconds(90));
+        var server = await client.GetQueuesAsync();
+
+        server.UptimeSeconds.ShouldBe((ulong) 90);
+    }
+
+    [Fact]
     public async Task Enqueue_HeaderPrefixInAnyLetterCase_HeadersStored()
     {
         const string queueName = "default";

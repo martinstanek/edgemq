@@ -1,3 +1,4 @@
+using System.Globalization;
 using EdgeMq.Infra.Metrics;
 using EdgeMq.Model;
 using Microsoft.AspNetCore.Components;
@@ -33,10 +34,10 @@ public partial class QueueThroughputChart
             return;
         }
 
-        var dateTime = $"{DateTime.Now.Minute:00}:{DateTime.Now.Second:00}";
+        var label = TimeProvider.GetLocalNow().ToString("mm:ss", CultureInfo.InvariantCulture);
 
-        _inValues.Push(new ChartValue(dateTime, queueMetrics.MessagesInPerSecond));
-        _outValues.Push(new ChartValue(dateTime, queueMetrics.MessagesOutPerSecond));
+        _inValues.Push(new ChartValue(label, queueMetrics.MessagesInPerSecond));
+        _outValues.Push(new ChartValue(label, queueMetrics.MessagesOutPerSecond));
 
         await InvokeAsync(StateHasChanged);
     }

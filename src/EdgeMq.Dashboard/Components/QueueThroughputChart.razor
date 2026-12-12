@@ -1,5 +1,6 @@
 @using EdgeMq.Dashboard.Eventing
 @inject IQueueMetricsEventingService EventingService;
+@inject TimeProvider TimeProvider;
 
 <MudChart
     ChartType="ChartType.Line"

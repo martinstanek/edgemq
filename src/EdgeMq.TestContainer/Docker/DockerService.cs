@@ -36,12 +36,13 @@ public sealed class DockerService : IDockerService
 
     public async Task<bool> IsDockerRunningAsync(CancellationToken cancellationToken)
     {
-        var limitTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var mergedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limitTokenSource.Token);
+        using var limitedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        limitedTokenSource.CancelAfter(TimeSpan.FromSeconds(5));
 
         try
         {
-            var stats = await GetDockerProcessesAsync(mergedTokenSource.Token);
+            var stats = await GetDockerProcessesAsync(limitedTokenSource.Token);
 
             return !string.IsNullOrWhiteSpace(stats);
         }
@@ -62,28 +63,28 @@ public sealed class DockerService : IDockerService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
-        var id = await RunDockerProcessAsync($"ps -a -q --filter ancestor=\"{fullImageName}\"", cancellationToken);
+        var ids = await GetContainerIdsAsync(fullImageName, cancellationToken);
 
-        if (string.IsNullOrWhiteSpace(id))
+        if (string.IsNullOrWhiteSpace(ids))
         {
             return;
         }
 
-        await RunDockerProcessAsync($"container rm {id}", cancellationToken);
+        await RunDockerProcessAsync($"container rm {ids}", cancellationToken);
     }
 
     public async Task StopContainerAsync(string fullImageName, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
-        var id = await RunDockerProcessAsync($"ps -a -q --filter ancestor=\"{fullImageName}\"", cancellationToken);
+        var ids = await GetContainerIdsAsync(fullImageName, cancellationToken);
 
-        if (string.IsNullOrWhiteSpace(id))
+        if (string.IsNullOrWhiteSpace(ids))
         {
             return;
         }
 
-        await RunDockerProcessAsync($"container stop {id}", cancellationToken);
+        await RunDockerProcessAsync($"container stop {ids}", cancellationToken);
     }
 
     public Task RemoveImageAsync(string fullImageName, CancellationToken cancellationToken)
@@ -91,6 +92,14 @@ public sealed class DockerService : IDockerService
         ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
 
         return RunDockerProcessAsync($"image rm {fullImageName}", cancellationToken);
+    }
+
+    private static async Task<string> GetContainerIdsAsync(string fullImageName, CancellationToken cancellationToken)
+    {
+        var output = await RunDockerProcessAsync($"ps -a -q --filter ancestor=\"{fullImageName}\"", cancellationToken);
+        var ids = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        return string.Join(' ', ids);
     }
 
     private static Task<string> GetDockerProcessesAsync(CancellationToken cancellationToken)
@@ -119,20 +128,12 @@ public sealed class DockerService : IDockerService
             throw new InvalidOperationException("Process can not be executed");
         }
 
-        var output = string.Empty;
-
-        while (!process.StandardOutput.EndOfStream)
-        {
-            output = await process.StandardOutput.ReadLineAsync(cancellationToken);
-        }
+        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
 
         await process.WaitForExitAsync(cancellationToken);
 
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException("Process did not exited with the expected response code");
-        }
-
-        return output ?? string.Empty;
+        return process.ExitCode != 0
+            ? throw new InvalidOperationException("Process did not exited with the expected response code")
+            : output.Trim();
     }
 }

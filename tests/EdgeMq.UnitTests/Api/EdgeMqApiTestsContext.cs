@@ -25,16 +25,24 @@ internal sealed class EdgeMqApiTestsContext : IDisposable
     private IEdgeMqClient? _client;
     private HttpClient? _httpClient;
     private readonly RequestBodyCounter _requestBody = new();
+    private readonly ManualTimeProvider _clock = new();
 
     internal IEdgeMqClient GetClient()
     {
         return GetClient(EdgeMqClientConfiguration.Empty);
     }
 
+    internal void AdvanceClock(TimeSpan duration)
+    {
+        _clock.Advance(duration);
+    }
+
     internal IEdgeMqClient GetClient(EdgeMqClientConfiguration configuration)
     {
         var application = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => { builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(_requestBody)); });
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services
+                .AddSingleton<IStartupFilter>(_requestBody)
+                .AddSingleton<TimeProvider>(_clock)));
 
         _httpClient = application.CreateClient();
         _client = new EdgeMqClient(_httpClient, configuration);

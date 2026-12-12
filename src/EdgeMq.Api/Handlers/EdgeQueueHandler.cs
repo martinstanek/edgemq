@@ -23,12 +23,15 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
     private readonly EdgeMqServerConfiguration _configuration;
     private readonly QueueManager _queueManager;
-    private readonly DateTime _started = DateTime.Now;
+    private readonly TimeProvider _timeProvider;
+    private readonly DateTimeOffset _started;
 
-    public EdgeQueueHandler(QueueManager queueManager, EdgeMqServerConfiguration configuration)
+    public EdgeQueueHandler(QueueManager queueManager, EdgeMqServerConfiguration configuration, TimeProvider timeProvider)
     {
         _queueManager = queueManager;
         _configuration = configuration;
+        _timeProvider = timeProvider;
+        _started = timeProvider.GetUtcNow();
     }
 
     public async Task<IResult> AcknowledgeAsync(string queueName, string apiKey, Guid batchId)
@@ -190,8 +193,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
         var result = new QueueServer
         {
-            Queues = queues,
-            UptimeSeconds = (ulong) Math.Round(DateTime.Now.Subtract(_started).TotalSeconds, 0),
+            Queues = queues, UptimeSeconds = (ulong) Math.Round((_timeProvider.GetUtcNow() - _started).TotalSeconds, 0),
             ConstraintsViolationMode = _configuration.ConstraintsMode.ToString(),
             Version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty
         };
@@ -266,13 +268,13 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         return notAuthorized;
     }
 
-    private static double SafeDivide(ulong max, ulong value)
+    private static double SafeDivide(ulong value, ulong max)
     {
         if (max == 0 || value == 0)
         {
             return 0d;
         }
 
-        return max / (double) value;
+        return value / (double) max;
     }
 }
