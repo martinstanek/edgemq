@@ -1007,12 +1007,12 @@ public sealed class EdgeMqApiTests
     [Fact]
     public void Start_StrictMode_StorePathUnusable_ServerFailsToStart()
     {
-        var context = new EdgeMqApiTestsContext();
+        using var context = new EdgeMqApiTestsContext();
 
         context.DeclareVariables(storeMode: QueueStoreMode.FileSystem, storeFailureMode: QueueApiFailureMode.Fail);
         context.BlockStorePath();
 
-        var exception = ExceptionsHelper.RecordException(() => context.GetClient());
+        var exception = context.RecordStartException();
 
         exception.ShouldNotBeNull();
 

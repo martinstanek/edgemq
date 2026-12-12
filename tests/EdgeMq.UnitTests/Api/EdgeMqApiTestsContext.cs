@@ -192,6 +192,11 @@ internal sealed class EdgeMqApiTestsContext : IDisposable
         Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, value, EdgeTarget);
     }
 
+    internal Exception? RecordStartException()
+    {
+        return ExceptionsHelper.RecordException(() => GetClient());
+    }
+
     internal void BlockStorePath()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);

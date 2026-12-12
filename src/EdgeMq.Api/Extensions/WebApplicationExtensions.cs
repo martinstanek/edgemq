@@ -14,27 +14,6 @@ public static class WebApplicationExtensions
 {
     private const string EdgeApiKeyHeader = "X-Api-Key";
 
-    public static WebApplication UseCorsOrigins(this WebApplication webApplication)
-    {
-        var origins = webApplication.Services.GetRequiredService<EdgeMqServerConfiguration>().CorsOrigins;
-
-        if (origins.IsEmpty)
-        {
-            return webApplication;
-        }
-
-        webApplication.UseCors(policy =>
-        {
-            var allowedOrigins = origins.Contains("*")
-                ? policy.AllowAnyOrigin()
-                : policy.WithOrigins([.. origins]);
-
-            allowedOrigins.AllowAnyMethod().AllowAnyHeader();
-        });
-
-        return webApplication;
-    }
-
     public static WebApplication UseApiEndpoints(this WebApplication webApplication)
     {
         var api = webApplication.MapGroup("/v1/queues");
@@ -90,6 +69,27 @@ public static class WebApplicationExtensions
             .Produces<QueueEnqueueResult>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        return webApplication;
+    }
+
+    public static WebApplication UseCorsOrigins(this WebApplication webApplication)
+    {
+        var origins = webApplication.Services.GetRequiredService<EdgeMqServerConfiguration>().CorsOrigins;
+
+        if (origins.IsEmpty)
+        {
+            return webApplication;
+        }
+
+        webApplication.UseCors(policy =>
+        {
+            var allowedOrigins = origins.Contains("*")
+                ? policy.AllowAnyOrigin()
+                : policy.WithOrigins([.. origins]);
+
+            allowedOrigins.AllowAnyMethod().AllowAnyHeader();
+        });
 
         return webApplication;
     }

@@ -17,10 +17,6 @@
     </ItemGroup>
 
     <ItemGroup>
-      <_ContentIncludedByDefault Remove="wwwroot\sample-data\weather.json" />
-    </ItemGroup>
-
-    <ItemGroup>
       <ProjectReference Include="..\EdgeMq.Client\EdgeMq.Client.csproj" />
       <ProjectReference Include="..\EdgeMq.Infra\EdgeMq.Infra.csproj" />
     </ItemGroup>
