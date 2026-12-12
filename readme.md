@@ -93,6 +93,10 @@ volumes:
 
 When no env. vars provided, the server will default to InMemory mode without any API key.
 
+With `EDGEMQ_APIKEY` set, every request that reads or changes messages must send the key in the `X-Api-Key` header. Listing the queues (`GET /v1/queues`) and the stats (`GET /v1/queues/{name}/stats`) stay open, because the dashboard reads them from the browser.
+
+The server reads at most `EDGEMQ_PAYLOADSIZEBYTES` of a request body. A larger body is rejected like any other message that is too big (`added: false`, or 422 with `EDGEMQ_CONSTRAINTSMODE=Fail`) without being loaded into memory.
+
 ### Browser access (CORS)
 
 The dashboard is served by the server itself, so it needs no CORS. By default no other website may call the API from a browser. To allow a web page hosted elsewhere, list its origins in `EDGEMQ_CORSORIGINS`, separated by commas (for example `http://grafana.local:3000`). `*` allows any origin. CORS only limits browsers; other clients such as the cloud publisher are not affected.

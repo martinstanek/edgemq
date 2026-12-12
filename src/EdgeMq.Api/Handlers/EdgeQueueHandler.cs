@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
@@ -18,6 +19,7 @@ namespace EdgeMq.Api.Handlers;
 public sealed class EdgeQueueHandler : IEdgeQueueHandler
 {
     private const string EdgeHeaderPrefix = "X-EdgeMq-";
+    private const int EdgePayloadReadBufferSize = 16384;
 
     private readonly EdgeMqServerConfiguration _configuration;
     private readonly QueueManager _queueManager;
@@ -65,8 +67,13 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             return QueueNotFound(queueName);
         }
 
-        using var reader = new StreamReader(request.Body, encoding: Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
-        var rawContent = await reader.ReadToEndAsync();
+        var payload = await ReadPayloadAsync(request.Body);
+
+        if (payload is null)
+        {
+            return NotAdded();
+        }
+
         var headers = request.Headers
             .Where(h => h.Key.StartsWith(EdgeHeaderPrefix, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(h => h.Key[EdgeHeaderPrefix.Length..], h => h.Value.FirstOrDefault() ?? string.Empty);
@@ -75,16 +82,46 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
         try
         {
-            added = await queue.EnqueueAsync(rawContent, headers, CancellationToken.None);
+            added = await queue.EnqueueAsync(payload, headers, CancellationToken.None);
         }
         catch (EdgeQueueFaultedException)
         {
             return Results.Problem(detail: $"The queue {queueName} is faulted and does not accept messages.", statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        return !added && _configuration.ConstraintsMode == QueueApiConstraintsMode.Fail
+        return added
+            ? Results.Ok(new QueueEnqueueResult(Added: true))
+            : NotAdded();
+    }
+
+    private async Task<string?> ReadPayloadAsync(Stream body)
+    {
+        using var payload = new MemoryStream();
+        var buffer = new byte[EdgePayloadReadBufferSize];
+        int read;
+
+        while ((read = await body.ReadAsync(buffer)) > 0)
+        {
+            if ((ulong) (payload.Length + read) > _configuration.MaxPayloadSizeBytes)
+            {
+                return null;
+            }
+
+            payload.Write(buffer, 0, read);
+        }
+
+        payload.Position = 0;
+
+        using var reader = new StreamReader(payload, encoding: Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+
+        return await reader.ReadToEndAsync();
+    }
+
+    private IResult NotAdded()
+    {
+        return _configuration.ConstraintsMode == QueueApiConstraintsMode.Fail
             ? Results.UnprocessableEntity()
-            : Results.Ok(new QueueEnqueueResult(added));
+            : Results.Ok(new QueueEnqueueResult(Added: false));
     }
 
     public async Task<IResult> DequeueAsync(string queueName, string apiKey, int batchSize)
@@ -219,7 +256,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             return false;
         }
 
-        var notAuthorized = !_configuration.ApiKey.Equals(apiKey, StringComparison.Ordinal);
+        var notAuthorized = !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(_configuration.ApiKey), Encoding.UTF8.GetBytes(apiKey));
 
         if (notAuthorized)
         {
