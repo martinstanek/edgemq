@@ -193,9 +193,6 @@ Desktop.ini
 # Recycle Bin used on file shares
 $RECYCLE.BIN/
 
-src/HSEY.Dash/uploads
-src/HSEY.PdfGenerator/rcf
-src/HSEY.Scheduler/rcf
 *.orig
 _references.js
 *server_traces.txt

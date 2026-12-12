@@ -4,139 +4,196 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
-using Ardalis.GuardClauses;
 using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Service;
+using EdgeMq.Service.Exceptions;
+using EdgeMq.Service.Model;
 
 namespace EdgeMq.Api.Handlers;
 
 public sealed class EdgeQueueHandler : IEdgeQueueHandler
 {
-    private const string EdgeHeaderPrefix = "EDGQ_";
+    private const string EdgeHeaderPrefix = "X-EdgeMq-";
+    private const int EdgePayloadReadBufferSize = 16384;
 
     private readonly EdgeMqServerConfiguration _configuration;
     private readonly QueueManager _queueManager;
-    private readonly DateTime _started = DateTime.Now;
+    private readonly TimeProvider _timeProvider;
+    private readonly DateTimeOffset _started;
 
-    public EdgeQueueHandler(QueueManager queueManager, EdgeMqServerConfiguration configuration)
+    public EdgeQueueHandler(QueueManager queueManager, EdgeMqServerConfiguration configuration, TimeProvider timeProvider)
     {
         _queueManager = queueManager;
         _configuration = configuration;
+        _timeProvider = timeProvider;
+        _started = timeProvider.GetUtcNow();
     }
 
     public async Task<IResult> AcknowledgeAsync(string queueName, string apiKey, Guid batchId)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-
         if (IsNotAuthorized(apiKey, out var authResult))
         {
             return authResult;
         }
 
-        await _queueManager[queueName].AcknowledgeAsync(batchId, CancellationToken.None);
+        if (!_queueManager.TryGetQueue(queueName, out var queue))
+        {
+            return QueueNotFound(queueName);
+        }
+
+        try
+        {
+            await queue.AcknowledgeAsync(batchId, CancellationToken.None);
+        }
+        catch (EdgeQueueAcknowledgeException exception)
+        {
+            return Results.Problem(detail: exception.Message, statusCode: StatusCodes.Status409Conflict);
+        }
 
         return Results.NoContent();
     }
 
     public async Task<IResult> EnqueueAsync(HttpRequest request, string queueName, string apiKey)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-
         if (IsNotAuthorized(apiKey, out var authResult))
         {
             return authResult;
         }
 
-        using var reader = new StreamReader(request.Body, encoding: Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
-        var rawContent = await reader.ReadToEndAsync();
+        if (!_queueManager.TryGetQueue(queueName, out var queue))
+        {
+            return QueueNotFound(queueName);
+        }
+
+        var payload = await ReadPayloadAsync(request.Body);
+
+        if (payload is null)
+        {
+            return NotAdded();
+        }
+
         var headers = request.Headers
-            .ToDictionary(k => k.Key, v => v.Value.FirstOrDefault() ?? string.Empty)
-            .Where(p => p.Key.StartsWith(EdgeHeaderPrefix))
-            .ToDictionary(k => k.Key.Replace(EdgeHeaderPrefix, string.Empty), v => v.Value);
+            .Where(h => h.Key.StartsWith(EdgeHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(h => h.Key[EdgeHeaderPrefix.Length..], h => h.Value.FirstOrDefault() ?? string.Empty);
 
-        var added = await _queueManager[queueName].EnqueueAsync(rawContent, headers, CancellationToken.None);
+        bool added;
 
-        return !added && _configuration.ConstraintsMode == QueueApiConstraintsMode.Fail
+        try
+        {
+            added = await queue.EnqueueAsync(payload, headers, CancellationToken.None);
+        }
+        catch (EdgeQueueFaultedException)
+        {
+            return Results.Problem(detail: $"The queue {queueName} is faulted and does not accept messages.", statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return added
+            ? Results.Ok(new QueueEnqueueResult(Added: true))
+            : NotAdded();
+    }
+
+    private async Task<string?> ReadPayloadAsync(Stream body)
+    {
+        using var payload = new MemoryStream();
+        var buffer = new byte[EdgePayloadReadBufferSize];
+        int read;
+
+        while ((read = await body.ReadAsync(buffer)) > 0)
+        {
+            if ((ulong) (payload.Length + read) > _configuration.MaxPayloadSizeBytes)
+            {
+                return null;
+            }
+
+            payload.Write(buffer, 0, read);
+        }
+
+        payload.Position = 0;
+
+        using var reader = new StreamReader(payload, encoding: Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+
+        return await reader.ReadToEndAsync();
+    }
+
+    private IResult NotAdded()
+    {
+        return _configuration.ConstraintsMode == QueueApiConstraintsMode.Fail
             ? Results.UnprocessableEntity()
-            : Results.Ok(new QueueEnqueueResult(added));
+            : Results.Ok(new QueueEnqueueResult(Added: false));
     }
 
     public async Task<IResult> DequeueAsync(string queueName, string apiKey, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
-
         if (IsNotAuthorized(apiKey, out var authResult))
         {
             return authResult;
         }
 
-        var messages = await _queueManager[queueName].DequeueAsync(batchSize: (uint) batchSize, CancellationToken.None);
-        var result = messages.Select(s => new QueueRawMessage
+        if (!_queueManager.TryGetQueue(queueName, out var queue))
         {
-            Id = s.Id,
-            BatchId = s.BatchId,
-            Payload = s.Payload,
-            Headers = s.Headers
-        }).ToImmutableArray();
+            return QueueNotFound(queueName);
+        }
 
-        return Results.Ok(result);
+        if (batchSize <= 0)
+        {
+            return BatchSizeNotPositive(batchSize);
+        }
+
+        var messages = await queue.DequeueAsync(batchSize: (uint) batchSize, CancellationToken.None);
+
+        return Results.Ok(ToRawMessages(messages));
     }
 
     public async Task<IResult> PeekAsync(string queueName, string apiKey, int batchSize)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
-        Guard.Against.NegativeOrZero(batchSize);
-
         if (IsNotAuthorized(apiKey, out var authResult))
         {
             return authResult;
         }
 
-        var messages = await _queueManager[queueName].PeekAsync(batchSize: (uint) batchSize, CancellationToken.None);
-        var result = messages.Select(s => new QueueRawMessage
+        if (!_queueManager.TryGetQueue(queueName, out var queue))
         {
-            Id = s.Id,
-            BatchId = s.BatchId,
-            Payload = s.Payload,
-            Headers = s.Headers
-        }).ToImmutableArray();
+            return QueueNotFound(queueName);
+        }
 
-        return Results.Ok(result);
+        if (batchSize <= 0)
+        {
+            return BatchSizeNotPositive(batchSize);
+        }
+
+        var messages = await queue.PeekAsync(batchSize: (uint) batchSize, CancellationToken.None);
+
+        return Results.Ok(ToRawMessages(messages));
     }
 
     public Task<IResult> GetMetricsAsync(string queueName)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        var result = _queueManager.TryGetQueue(queueName, out var queue)
+            ? Results.Ok(GetQueueMetrics(queue))
+            : QueueNotFound(queueName);
 
-        var result = GetQueueMetrics(queueName);
-
-        return Task.FromResult(Results.Ok(result));
+        return Task.FromResult(result);
     }
 
     public Task<IResult> GetQueuesAsync()
     {
-        var queues = new List<Queue>();
-
-        foreach (var queue in _queueManager.Queues)
-        {
-            queues.Add(new Queue
+        var queues = _queueManager.Queues
+            .Select(queue => new Queue
             {
                 Name = queue.Name,
                 StoreMode = queue.Configuration.IsInMemory ? "InMemory" : "FileSystem",
-                Metrics = GetQueueMetrics(queue.Name)
-            });
-        }
+                Metrics = GetQueueMetrics(queue)
+            })
+            .ToImmutableArray();
 
         var result = new QueueServer
         {
-            Queues = queues.ToImmutableArray(),
-            UptimeSeconds = (ulong) Math.Round(DateTime.Now.Subtract(_started).TotalSeconds, 0),
+            Queues = queues, UptimeSeconds = (ulong) Math.Round((_timeProvider.GetUtcNow() - _started).TotalSeconds, 0),
             ConstraintsViolationMode = _configuration.ConstraintsMode.ToString(),
             Version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty
         };
@@ -144,12 +201,29 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         return Task.FromResult(Results.Ok(result));
     }
 
-    private QueueMetrics GetQueueMetrics(string queueName)
+    private static IResult QueueNotFound(string queueName)
     {
-        Guard.Against.NullOrWhiteSpace(queueName);
+        return Results.Problem(detail: $"The queue {queueName} does not exist.", statusCode: StatusCodes.Status404NotFound);
+    }
 
-        var queue = _queueManager[queueName];
+    private static IResult BatchSizeNotPositive(int batchSize)
+    {
+        return Results.Problem(detail: $"The batch size must be positive, but was {batchSize}.", statusCode: StatusCodes.Status400BadRequest);
+    }
 
+    private static ImmutableArray<QueueRawMessage> ToRawMessages(ImmutableArray<Message> messages)
+    {
+        return messages.Select(s => new QueueRawMessage
+        {
+            Id = s.Id,
+            BatchId = s.BatchId,
+            Payload = s.Payload,
+            Headers = s.Headers
+        }).ToImmutableArray();
+    }
+
+    private static QueueMetrics GetQueueMetrics(IEdgeQueue queue)
+    {
         return new QueueMetrics
         {
             Name = queue.Name,
@@ -168,6 +242,10 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             BufferMessagesSizePressure = SafeDivide(queue.Metrics.BufferMessageSizeBytes, queue.Metrics.MaxBufferMessageSizeBytes),
             MessagesInPerSecond = queue.Metrics.MessagesInPerSecond,
             MessagesOutPerSecond = queue.Metrics.MessagesOutPerSecond,
+            ProcessingErrors = queue.Metrics.ProcessingErrors,
+            IsFaulted = queue.Metrics.IsFaulted,
+            CorruptedMessages = queue.Metrics.CorruptedMessages,
+            DroppedMessages = queue.Metrics.DroppedMessages,
         };
     }
 
@@ -180,7 +258,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
             return false;
         }
 
-        var notAuthorized = !_configuration.ApiKey.Equals(apiKey, StringComparison.Ordinal);
+        var notAuthorized = !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(_configuration.ApiKey), Encoding.UTF8.GetBytes(apiKey));
 
         if (notAuthorized)
         {
@@ -190,13 +268,13 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         return notAuthorized;
     }
 
-    private static double SafeDivide(ulong max, ulong value)
+    private static double SafeDivide(ulong value, ulong max)
     {
         if (max == 0 || value == 0)
         {
             return 0d;
         }
 
-        return max / (double) value;
+        return value / (double) max;
     }
 }

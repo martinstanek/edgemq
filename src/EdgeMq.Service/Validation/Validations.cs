@@ -5,13 +5,13 @@ namespace EdgeMq.Service.Validation;
 
 public static class Validations
 {
-    private const int EdgeMaxQueueNameLenght = 20;
-    private const int EdgeMinQueueNameLenght = 2;
+    private const int EdgeMaxQueueNameLength = 20;
+    private const int EdgeMinQueueNameLength = 2;
 
     public static bool IsQueueNameValid(string queueName)
     {
-        return queueName.Length >= EdgeMinQueueNameLenght
-               && queueName.Length <= EdgeMaxQueueNameLenght
+        return queueName.Length >= EdgeMinQueueNameLength
+               && queueName.Length <= EdgeMaxQueueNameLength
                && queueName.All(ch => char.IsAsciiLetterOrDigit(ch) || ch.Equals('-'));
     }
 

@@ -22,11 +22,13 @@ public interface IEdgeQueue : IDisposable
 
     Task AcknowledgeAsync(Guid batchId, CancellationToken cancellationToken);
 
-    void Start(CancellationToken cancellationToken);
+    Task StartAsync(CancellationToken cancellationToken);
 
-    void Stop();
+    Task StopAsync();
 
     public string Name { get; }
+
+    public bool IsFaulted { get; }
 
     public Metrics Metrics { get; }
 

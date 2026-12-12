@@ -9,7 +9,9 @@ using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Exceptions;
 using EdgeMq.Service.Input;
 using EdgeMq.Service.Model;
+using EdgeMq.Service.Store;
 using EdgeMq.Service.Store.InMemory;
+using EdgeMq.UnitTests.Service.Store;
 using Shouldly;
 using Xunit;
 
@@ -25,7 +27,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -51,7 +53,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -76,7 +78,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await Task.Delay(1000, token);
@@ -94,7 +96,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -117,7 +119,7 @@ public sealed class EdgeQueueTests
         var token = CancellationToken.None;
         var messages = Array.Empty<Message>();
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -146,7 +148,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -179,7 +181,7 @@ public sealed class EdgeQueueTests
         using var queue = new EdgeMqTestsContext().GetQueue();
         var token = CancellationToken.None;
 
-        queue.Start(CancellationToken.None);
+        await queue.StartAsync(CancellationToken.None);
 
         await queue.EnqueueAsync(payload, token);
         await queue.EnqueueAsync(payload, token);
@@ -228,8 +230,81 @@ public sealed class EdgeQueueTests
         Should.Throw<EdgeQueueException>(() => context.GetQueue("1234567890123456789012345678901234567890"));
     }
 
+    [Fact]
+    public async Task Start_StoreInitFailsOnce_QueueRecoversAndStoresMessages()
+    {
+        var store = new FlakyMessageStore { FailInit = attempt => attempt == 1 };
+        using var queue = EdgeMqTestsContext.GetQueue(store);
+        var token = CancellationToken.None;
+
+        await queue.StartAsync(token);
+
+        await queue.EnqueueAsync("test", token);
+
+        var messages = await EdgeMqTestsContext.PeekWithinAsync(queue, TimeSpan.FromSeconds(5), token);
+
+        messages.Select(m => m.Payload).ShouldBe(["test"]);
+        queue.Metrics.ProcessingErrors.ShouldBe((ulong) 1);
+    }
+
+    [Fact]
+    public async Task StopAsync_LoopFinishes_NewMessagesAreNotPersisted()
+    {
+        using var queue = new EdgeMqTestsContext().GetQueue();
+        var token = CancellationToken.None;
+
+        await queue.StartAsync(token);
+
+        await queue.StopAsync().WaitAsync(TimeSpan.FromSeconds(5), token);
+        await queue.EnqueueAsync("test", token);
+        await Task.Delay(500, token);
+
+        queue.Metrics.MessageCount.ShouldBe((ulong) 0);
+        queue.Metrics.BufferMessageCount.ShouldBe((ulong) 1);
+        queue.Metrics.ProcessingErrors.ShouldBe((ulong) 0);
+    }
+
+    // TODO: triple check
     private sealed class EdgeMqTestsContext
     {
+        internal static IEdgeQueue GetQueue(
+            IMessageStore store,
+            StoreFailureMode mode = StoreFailureMode.Ignore)
+        {
+            var bufferConfig = new InputBufferConfiguration();
+            var queueConfig = new EdgeQueueConfiguration
+            {
+                Name = "test",
+                IsInMemory = true,
+                BufferConfiguration = bufferConfig,
+                StoreConfiguration = new MessageStoreConfiguration(),
+                StoreFailureMode = mode
+            };
+
+            return new EdgeQueue(new InputBuffer(bufferConfig), store, queueConfig);
+        }
+
+        internal static async Task<ImmutableArray<Message>> PeekWithinAsync(
+            IEdgeQueue queue,
+            TimeSpan timeOut,
+            CancellationToken token)
+        {
+            var deadline = DateTime.UtcNow + timeOut;
+            var messages = ImmutableArray<Message>.Empty;
+
+            while (messages.IsEmpty && DateTime.UtcNow < deadline)
+            {
+                messages = await queue.PeekAsync(10, token);
+
+                if (messages.IsEmpty)
+                {
+                    await Task.Delay(50, token);
+                }
+            }
+
+            return messages;
+        }
+
         internal IEdgeQueue GetQueue(string name = "test")
         {
             var storeConfig = new MessageStoreConfiguration();
@@ -240,7 +315,7 @@ public sealed class EdgeQueueTests
                 IsInMemory = true,
                 BufferConfiguration = bufferConfig,
                 StoreConfiguration = storeConfig,
-                ConstraintViolationMode = ConstraintViolationMode.Ignore
+                StoreFailureMode = StoreFailureMode.Ignore
             };
             var buffer = new InputBuffer(bufferConfig);
             var store = new InMemoryMessageStore(storeConfig);

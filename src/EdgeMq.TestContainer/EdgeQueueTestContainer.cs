@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Ardalis.GuardClauses;
 using EdgeMq.Client;
 using EdgeMq.TestContainer.Docker;
 
@@ -30,7 +29,7 @@ public sealed class EdgeQueueTestContainer : IAsyncDisposable
         ImageArchitecture architecture = ImageArchitecture.Arm64,
         CancellationToken cancellationToken = default)
     {
-        Guard.Against.NullOrWhiteSpace(testContainerName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(testContainerName);
 
         if (_client is not null)
         {

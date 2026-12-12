@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace EdgeMq.Infra.Metrics;
 
@@ -7,53 +8,59 @@ public sealed class EventsPerInterval
     public const int MaxSecondsEvaluation = 60;
 
     private readonly LimitedSizeAddOnlyStampStack _stack = new(MaxSecondsEvaluation);
+    private readonly TimeProvider _timeProvider;
+    private readonly Lock _lock = new();
+
+    public EventsPerInterval() : this(TimeProvider.System) { }
+
+    public EventsPerInterval(TimeProvider timeProvider)
+    {
+        _timeProvider = timeProvider;
+    }
 
     public void AddEvents(uint count)
     {
-        AddEvents(count, DateTime.Now);
-    }
-
-    public void AddEvents(uint count, DateTime time)
-    {
-        if (_stack.Count == 0)
+        lock (_lock)
         {
-            _stack.Push(count, time);
-            return;
+            var now = _timeProvider.GetUtcNow();
+
+            if (_stack.Count > 0 && SecondsSince(_stack.MostRecent(), now) < 1)
+            {
+                _stack.MostRecent().Increment(count);
+                return;
+            }
+
+            _stack.Push(count, now);
         }
-
-        var mostRecent = _stack.MostRecent();
-
-        if (mostRecent.OldInSeconds < 1)
-        {
-            mostRecent.Increment(count);
-            return;
-        }
-
-        _stack.Push(count, time);
     }
 
     public double CurrentEventsPerSecond()
     {
-        if (_stack.Count == 0)
+        lock (_lock)
         {
-            return 0;
+            if (_stack.Count == 0)
+            {
+                return 0;
+            }
+
+            var seconds = Math.Max(1, SecondsSince(_stack.Oldest(), _timeProvider.GetUtcNow()));
+
+            return _stack.Sum / seconds;
         }
-
-        if (_stack.Count == 1)
-        {
-            return _stack.MostRecent().Value;
-        }
-
-        var totalSeconds = _stack.Oldest().OldInSeconds;
-        var events = _stack.Sum;
-
-        if (events == 0)
-        {
-            return 0;
-        }
-
-        return events / totalSeconds;
     }
 
-    public int Count => _stack.Count;
+    private int GetCount()
+    {
+        lock (_lock)
+        {
+            return _stack.Count;
+        }
+    }
+
+    private static double SecondsSince(Stamp stamp, DateTimeOffset now)
+    {
+        return (now - stamp.Time).TotalSeconds;
+    }
+
+    public int Count => GetCount();
 }

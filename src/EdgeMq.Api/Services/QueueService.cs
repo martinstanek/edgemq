@@ -16,20 +16,16 @@ public sealed class QueueService : IHostedService
         _queueManager = queueManager;
     }
     
-    public Task StartAsync(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        _queueManager.Start(cancellationToken);
+        await _queueManager.StartAsync(cancellationToken);
 
         Console.WriteLine(Assembly.GetEntryAssembly()?.GetName().Version?.ToString());
         Console.WriteLine($"Started: {string.Join(',', _queueManager.QueueNames)}");
-
-        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        _queueManager.Stop();
-        
-        return Task.CompletedTask;
+        return _queueManager.StopAsync().WaitAsync(cancellationToken);
     }
 }

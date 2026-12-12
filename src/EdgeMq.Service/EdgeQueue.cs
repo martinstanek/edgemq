@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using EdgeMq.Infra.Metrics;
 using EdgeMq.Service.Input;
 using EdgeMq.Service.Store;
@@ -12,24 +14,39 @@ using EdgeMq.Service.Model;
 using EdgeMq.Service.Validation;
 using EdgeMq.Service.Exceptions;
 using EdgeMq.Service.Configuration;
-using Ardalis.GuardClauses;
 
 namespace EdgeMq.Service;
 
 public sealed class EdgeQueue : IEdgeQueue
 {
-    private readonly List<Message> _peekedMessages = new();
+    private readonly List<Message> _peekedMessages = [];
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private readonly EventsPerInterval _messagesOut = new();
     private readonly EventsPerInterval _messagesIn = new();
     private readonly EdgeQueueConfiguration _configuration;
     private readonly InputBuffer _inputBuffer;
+    private readonly CancellationTokenSource _stopSource = new();
     private readonly IMessageStore _messageStore;
+    private readonly ILogger _logger;
+    private Task _processingTask = Task.CompletedTask;
+    private Exception? _fault;
     private Guid _currentBatchId = Guid.Empty;
     private ulong _processedMessages;
-    private bool _isStopped;
+    private ulong _processingErrors;
+    private ulong _droppedMessages;
+    private int _isStarted;
 
-    public EdgeQueue(InputBuffer inputBuffer, IMessageStore messageStore, EdgeQueueConfiguration configuration)
+    public EdgeQueue(
+        InputBuffer inputBuffer,
+        IMessageStore messageStore,
+        EdgeQueueConfiguration configuration)
+        : this(inputBuffer, messageStore, configuration, NullLogger<EdgeQueue>.Instance) {}
+
+    public EdgeQueue(
+        InputBuffer inputBuffer,
+        IMessageStore messageStore,
+        EdgeQueueConfiguration configuration,
+        ILogger<EdgeQueue> logger)
     {
         if (!Validations.IsConfigurationValid(configuration))
         {
@@ -39,6 +56,7 @@ public sealed class EdgeQueue : IEdgeQueue
         _inputBuffer = inputBuffer;
         _messageStore = messageStore;
         _configuration = configuration;
+        _logger = logger;
     }
 
     public Task<bool> EnqueueAsync(string payload, CancellationToken cancellationToken)
@@ -48,29 +66,26 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public Task<bool> EnqueueAsync(string payload, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken)
     {
-        Guard.Against.NullOrWhiteSpace(payload);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payload);
+
+        ThrowIfFaulted();
 
         return _inputBuffer.TryAddAsync(payload, headers, cancellationToken);
     }
 
     public async Task DequeueAsync(uint batchSize, TimeSpan timeOut, Func<ImmutableArray<Message>, Task> process, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeOut, TimeSpan.Zero);
 
         await _semaphore.WaitAsync(cancellationToken);
 
-        var timeOutSource = new CancellationTokenSource(timeOut);
-        var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeOutSource.Token, cancellationToken);
-
         try
         {
-            await NonBlockingPeekAsync(batchSize);
-            await Task.Run(() => process(_peekedMessages.ToImmutableArray()), linkedSource.Token);
+            var messages = await NonBlockingPeekAsync(batchSize);
 
-            if (_peekedMessages.Count != 0)
-            {
-                await NonBlockingAcknowledgeAsync(_currentBatchId);
-            }
+            await Task.Run(() => process(messages), CancellationToken.None).WaitAsync(timeOut, cancellationToken);
+            await NonBlockingAcknowledgeAsync(_currentBatchId);
         }
         finally
         {
@@ -80,7 +95,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public async Task<ImmutableArray<Message>> DequeueAsync(uint batchSize, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
 
         await _semaphore.WaitAsync(cancellationToken);
 
@@ -99,7 +114,7 @@ public sealed class EdgeQueue : IEdgeQueue
 
     public async Task<ImmutableArray<Message>> PeekAsync(uint batchSize, CancellationToken cancellationToken)
     {
-        Guard.Against.NegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfZero(batchSize);
 
         await _semaphore.WaitAsync(cancellationToken);
 
@@ -127,23 +142,46 @@ public sealed class EdgeQueue : IEdgeQueue
         }
     }
 
-    public void Start(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        Task.Factory.StartNew(
-            () => ProcessBufferAsync(cancellationToken),
-            cancellationToken,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
+        if (Interlocked.Exchange(ref _isStarted, 1) == 1)
+        {
+            return;
+        }
+
+        var isInitialized = false;
+
+        try
+        {
+            await _messageStore.InitAsync();
+            isInitialized = true;
+        }
+        catch (Exception exception)
+        {
+            if (!HandleProcessingFailure(exception, "initializing the store"))
+            {
+                ThrowIfFaulted();
+            }
+        }
+
+        StartProcessingLoop(isInitialized, cancellationToken);
     }
 
-    public void Stop()
+    public Task StopAsync()
     {
-        _isStopped = true;
+        Stop();
+
+        return _processingTask;
     }
 
     public void Dispose()
     {
         Stop();
+    }
+
+    private void Stop()
+    {
+        _stopSource.Cancel();
     }
 
     private async Task<ImmutableArray<Message>> NonBlockingPeekAsync(uint batchSize)
@@ -186,84 +224,146 @@ public sealed class EdgeQueue : IEdgeQueue
         _processedMessages += (ulong) idsToDelete.Length;
     }
 
-    private async Task ProcessBufferAsync(CancellationToken cancellationToken)
+    private void StartProcessingLoop(bool isInitialized, CancellationToken cancellationToken)
     {
-        await _messageStore.InitAsync();
+        var loopSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopSource.Token);
 
-        while (!(cancellationToken.IsCancellationRequested || _isStopped))
+        _processingTask = Task.Run(() => ProcessBufferAsync(loopSource, isInitialized));
+    }
+
+    private async Task ProcessBufferAsync(CancellationTokenSource loopSource, bool isInitialized)
+    {
+        using var _ = loopSource;
+
+        var cancellationToken = loopSource.Token;
+        var isFirstIteration = true;
+
+        while (!cancellationToken.IsCancellationRequested)
         {
-            await _semaphore.WaitAsync(cancellationToken);
-
             try
             {
-                await PersistIncomingMessagesAsync(cancellationToken);
+                if (!isFirstIteration)
+                {
+                    await Task.Delay(_configuration.EdgeProcessingMessagesDelayMs, cancellationToken);
+                }
+
+                isFirstIteration = false;
+
+                if (!isInitialized)
+                {
+                    await _messageStore.InitAsync();
+                    isInitialized = true;
+                }
+
+                await _semaphore.WaitAsync(cancellationToken);
+
+                try
+                {
+                    await PersistIncomingMessagesAsync(cancellationToken);
+                }
+                finally
+                {
+                    _semaphore.Release();
+                }
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                _semaphore.Release();
+                break;
+            }
+            catch (Exception exception)
+            {
+                if (!HandleProcessingFailure(exception, isInitialized ? "storing incoming messages" : "initializing the store"))
+                {
+                    break;
+                }
             }
         }
     }
 
     private async Task PersistIncomingMessagesAsync(CancellationToken cancellationToken)
     {
-        await Task.Delay(_configuration.EdgeProcessingMessagesDelayMs, cancellationToken);
-
         if (_messageStore.IsFull)
         {
             return;
         }
 
-        var messagesToStore = await ExtractIncomingMessagesAsync(cancellationToken);
+        var incomingMessages = await _inputBuffer.PeekAllAsync(cancellationToken);
 
-        if (!messagesToStore.Any())
+        if (incomingMessages.IsEmpty)
         {
             return;
         }
 
-        await StoreIncomingMessagesAsync(messagesToStore);
-    }
-
-    private async Task<ImmutableArray<StoreMessage>> ExtractIncomingMessagesAsync(CancellationToken cancellationToken)
-    {
-        var incomingMessages = await _inputBuffer.ReadAllAsync(cancellationToken);
-
-        return incomingMessages
+        var messagesToStore = incomingMessages
             .Select(incomingMessage => new StoreMessage
             {
                 Payload = incomingMessage.Payload,
                 Headers = incomingMessage.Headers
             })
             .ToImmutableArray();
+
+        var stored = await _messageStore.AddMessagesAsync(messagesToStore);
+
+        if (stored == 0 && _messageStore.ExceedsCapacity(messagesToStore[0]))
+        {
+            DropMessageThatNeverFits(incomingMessages[0]);
+
+            await _inputBuffer.RemoveAsync(1, CancellationToken.None);
+
+            return;
+        }
+
+        if (stored == 0)
+        {
+            return;
+        }
+
+        await _inputBuffer.RemoveAsync(stored, CancellationToken.None);
+
+        _messagesIn.AddEvents((uint) stored);
     }
 
-    private async Task StoreIncomingMessagesAsync(ImmutableArray<StoreMessage> messagesToStore)
+    private void DropMessageThatNeverFits(BufferMessage message)
     {
-        bool added;
+        Interlocked.Increment(ref _droppedMessages);
 
-        try
+        _logger.LogWarning("Queue {QueueName} dropped a message of {SizeBytes} bytes: it is larger than the whole store (limits: {MaxMessageCount} messages, {MaxMessageSizeBytes} bytes)",
+            Name, message.SizeBytes, _messageStore.MaxMessageCount, _messageStore.MaxMessageSizeBytes);
+    }
+
+    private bool HandleProcessingFailure(Exception exception, string stage)
+    {
+        Interlocked.Increment(ref _processingErrors);
+
+        if (_configuration.StoreFailureMode == StoreFailureMode.ThrowException)
         {
-            added = await _messageStore.AddMessagesAsync(messagesToStore);
+            Volatile.Write(ref _fault, exception);
+
+            _logger.LogCritical(exception, "Queue {QueueName} is faulted: {Stage} failed, new messages are rejected", Name, stage);
+
+            return false;
         }
-        catch
-        {
-            if (_configuration.ConstraintViolationMode == ConstraintViolationMode.ThrowException)
-            {
-                throw new EdgeQueueException("Failed to store incoming messages");
-            }
 
-            added = false;
-        }
+        _logger.LogError(exception, "Queue {QueueName}: {Stage} failed, retrying", Name, stage);
 
-        if (added)
+        return true;
+    }
+
+    private void ThrowIfFaulted()
+    {
+        var fault = Volatile.Read(ref _fault);
+
+        if (fault is not null)
         {
-            _messagesIn.AddEvents((uint) messagesToStore.Length);
+            throw new EdgeQueueFaultedException($"The queue {Name} is faulted and does not accept messages", fault);
         }
     }
 
     public string Name => _configuration.Name;
 
-    public Metrics Metrics => new Metrics
+    public bool IsFaulted => Volatile.Read(ref _fault) is not null;
+
+    public Metrics Metrics => new()
     {
         MessageCount = _messageStore.MessageCount,
         MaxMessageCount = _messageStore.MaxMessageCount,
@@ -275,6 +375,10 @@ public sealed class EdgeQueue : IEdgeQueue
         MaxBufferMessageSizeBytes = _inputBuffer.MaxMessageSizeBytes,
         CurrentCurrentId = _messageStore.CurrentId,
         ProcessedMessages = _processedMessages,
+        ProcessingErrors = Interlocked.Read(ref _processingErrors),
+        DroppedMessages = Interlocked.Read(ref _droppedMessages),
+        IsFaulted = IsFaulted,
+        CorruptedMessages = _messageStore.CorruptedMessageCount,
         MessagesInPerSecond = _messagesIn.CurrentEventsPerSecond(),
         MessagesOutPerSecond = _messagesOut.CurrentEventsPerSecond()
     };
