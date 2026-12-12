@@ -15,9 +15,9 @@ var app = builder.Build();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseCorsOrigins();
 app.UseApiEndpoints();
 app.MapScalarApiReference();
-app.UseCors(p => { p.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader(); });
 app.MapOpenApi();
 
 await app.RunAsync();

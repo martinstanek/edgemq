@@ -93,6 +93,10 @@ volumes:
 
 When no env. vars provided, the server will default to InMemory mode without any API key.
 
+### Browser access (CORS)
+
+The dashboard is served by the server itself, so it needs no CORS. By default no other website may call the API from a browser. To allow a web page hosted elsewhere, list its origins in `EDGEMQ_CORSORIGINS`, separated by commas (for example `http://grafana.local:3000`). `*` allows any origin. CORS only limits browsers; other clients such as the cloud publisher are not affected.
+
 ### Store failures
 
 `EDGEMQ_STOREFAILUREMODE` controls what happens when a queue cannot persist incoming messages (e.g. the disk is full or the queue folder is not writable):

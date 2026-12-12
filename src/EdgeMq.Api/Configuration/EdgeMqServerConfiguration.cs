@@ -19,6 +19,7 @@ public sealed record EdgeMqServerConfiguration
     public const string EdgeMqMaxPayloadSizeBytes = "EDGEMQ_PAYLOADSIZEBYTES";
     public const string EdgeMqMaxBufferMessageCount = "EDGEMQ_MAXBUFFERCOUNT";
     public const string EdgeMqMaxBufferMessageSizeBytes = "EDGEMQ_MAXBUFFERSIZEBYTES";
+    public const string EdgeMqCorsOrigins = "EDGEMQ_CORSORIGINS";
 
     public required QueueStoreMode StoreMode { get; init; } = QueueStoreMode.InMemory;
 
@@ -31,6 +32,8 @@ public sealed record EdgeMqServerConfiguration
     public required string Path { get; init; } = Constants.DefaultRootPath;
 
     public required ImmutableArray<string> Queues { get; init; } = [ Constants.DefaultQueueName ];
+
+    public ImmutableArray<string> CorsOrigins { get; init; } = [];
 
     public ulong MaxMessageCount { get; init; } = Constants.DefaultMaxMessageCount;
 
@@ -62,9 +65,14 @@ public sealed record EdgeMqServerConfiguration
             .Select(s => s.Trim())
             .ToImmutableArray();
 
+        var corsOrigins = EnvReader.GetEnvironmentValue(EdgeMqCorsOrigins, string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToImmutableArray();
+
        return new EdgeMqServerConfiguration
         {
             Queues = queues,
+            CorsOrigins = corsOrigins,
             StoreMode = storeMode,
             ConstraintsMode = constraintsMode,
             StoreFailureMode = storeFailureMode,

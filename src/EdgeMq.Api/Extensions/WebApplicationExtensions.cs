@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using EdgeMq.Api.Configuration;
 using EdgeMq.Api.Handlers;
 using EdgeMq.Model;
 
@@ -11,6 +13,27 @@ namespace EdgeMq.Api.Extensions;
 public static class WebApplicationExtensions
 {
     private const string EdgeApiKeyHeader = "X-Api-Key";
+
+    public static WebApplication UseCorsOrigins(this WebApplication webApplication)
+    {
+        var origins = webApplication.Services.GetRequiredService<EdgeMqServerConfiguration>().CorsOrigins;
+
+        if (origins.IsEmpty)
+        {
+            return webApplication;
+        }
+
+        webApplication.UseCors(policy =>
+        {
+            var allowedOrigins = origins.Contains("*")
+                ? policy.AllowAnyOrigin()
+                : policy.WithOrigins([.. origins]);
+
+            allowedOrigins.AllowAnyMethod().AllowAnyHeader();
+        });
+
+        return webApplication;
+    }
 
     public static WebApplication UseApiEndpoints(this WebApplication webApplication)
     {

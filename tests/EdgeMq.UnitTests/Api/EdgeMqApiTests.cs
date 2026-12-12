@@ -292,6 +292,91 @@ public sealed class EdgeMqApiTests
     }
 
     [Fact]
+    public async Task Cors_NotConfigured_OtherOriginNotAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.GetClient();
+
+        var allowedOrigin = await context.GetAllowedOriginAsync("/v1/queues", "http://evil.test");
+
+        allowedOrigin.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Cors_OriginListed_ThatOriginAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins("http://dashboard.test, http://other.test");
+        context.GetClient();
+
+        var allowedOrigin = await context.GetAllowedOriginAsync("/v1/queues", "http://other.test");
+
+        allowedOrigin.ShouldBe("http://other.test");
+    }
+
+    [Fact]
+    public async Task Cors_OriginNotListed_NotAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins("http://dashboard.test");
+        context.GetClient();
+
+        var allowedOrigin = await context.GetAllowedOriginAsync("/v1/queues", "http://evil.test");
+
+        allowedOrigin.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Cors_Wildcard_AnyOriginAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins("*");
+        context.GetClient();
+
+        var allowedOrigin = await context.GetAllowedOriginAsync("/v1/queues", "http://anything.test");
+
+        allowedOrigin.ShouldBe("*");
+    }
+
+    [Fact]
+    public async Task Cors_PreflightFromListedOrigin_ApiKeyAndMessageHeadersAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins("http://dashboard.test");
+        context.GetClient();
+
+        var preflight = await context.PreflightAsync("/v1/queues/default", "http://dashboard.test", "POST", "x-api-key, x-edgemq-origin");
+
+        preflight.AllowedOrigin.ShouldBe("http://dashboard.test");
+        preflight.AllowedHeaders.ShouldContain("x-api-key");
+        preflight.AllowedHeaders.ShouldContain("x-edgemq-origin");
+    }
+
+    [Fact]
+    public async Task Cors_PreflightFromOtherOrigin_NotAllowed()
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins("http://dashboard.test");
+        context.GetClient();
+
+        var preflight = await context.PreflightAsync("/v1/queues/default", "http://evil.test", "POST", "x-api-key");
+
+        preflight.AllowedOrigin.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Enqueue_HeaderPrefixInAnyLetterCase_HeadersStored()
     {
         const string queueName = "default";
@@ -802,6 +887,22 @@ public sealed class EdgeMqApiTests
         configuration.StoreFailureMode.ShouldBe(expected);
     }
 
+    [Theory]
+    [InlineData("", new string[0])]
+    [InlineData("http://dashboard.test", new[] { "http://dashboard.test" })]
+    [InlineData(" http://a.test , http://b.test ,, ", new[] { "http://a.test", "http://b.test" })]
+    public void ReadFromEnvironment_CorsOrigins_Parsed(string value, string[] expected)
+    {
+        using var context = new EdgeMqApiTestsContext();
+
+        context.DeclareVariables();
+        context.DeclareCorsOrigins(value);
+
+        var configuration = EdgeMqServerConfiguration.ReadFromEnvironment();
+
+        configuration.CorsOrigins.ShouldBe(expected);
+    }
+
     [Fact]
     public void ReadFromEnvironment_PathNotSet_DefaultRootPathUsed()
     {
@@ -988,6 +1089,48 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, storeFailureMode.ToString(), EdgeTarget);
         }
 
+        internal void DeclareCorsOrigins(string origins)
+        {
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqCorsOrigins, origins, EdgeTarget);
+        }
+
+        internal async Task<string?> GetAllowedOriginAsync(string url, string origin)
+        {
+            if (_httpClient is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+
+            request.Headers.Add("Origin", origin);
+
+            using var response = await _httpClient.SendAsync(request);
+
+            return response.Headers.TryGetValues("Access-Control-Allow-Origin", out var values) ? values.Single() : null;
+        }
+
+        internal async Task<(string? AllowedOrigin, string AllowedHeaders)> PreflightAsync(string url, string origin, string method, string headers)
+        {
+            if (_httpClient is null)
+            {
+                throw new InvalidOperationException();
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Options, url);
+
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", method);
+            request.Headers.Add("Access-Control-Request-Headers", headers);
+
+            using var response = await _httpClient.SendAsync(request);
+
+            var allowedOrigin = response.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins) ? origins.Single() : null;
+            var allowedHeaders = response.Headers.TryGetValues("Access-Control-Allow-Headers", out var values) ? string.Join(",", values).ToLowerInvariant() : string.Empty;
+
+            return (allowedOrigin, allowedHeaders);
+        }
+
         internal void RemovePath()
         {
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, null, EdgeTarget);
@@ -1077,6 +1220,7 @@ public sealed class EdgeMqApiTests
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreMode, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqPath, string.Empty, EdgeTarget);
             Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqStoreFailureMode, string.Empty, EdgeTarget);
+            Environment.SetEnvironmentVariable(EdgeMqServerConfiguration.EdgeMqCorsOrigins, string.Empty, EdgeTarget);
         }
 
         public void Dispose()
