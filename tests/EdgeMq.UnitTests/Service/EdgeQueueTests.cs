@@ -40,7 +40,7 @@ public sealed class EdgeQueueTests
         messages.All(a => a.BatchId == messages.First().BatchId).ShouldBeTrue();
         queue.Metrics.BufferMessageCount.ShouldBe((ulong) 0);
         queue.Metrics.BufferMessageSizeBytes.ShouldBe((ulong) 0);
-        queue.Metrics.CurrentCurrentId.ShouldBe((ulong) 3);
+        queue.Metrics.CurrentId.ShouldBe((ulong) 3);
         queue.Metrics.MessageSizeBytes.ShouldBe((ulong) 12);
         queue.Metrics.MessageCount.ShouldBe((ulong) 3);
     }

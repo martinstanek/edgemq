@@ -26,14 +26,14 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync(message, headers, token);
         await buffer.TryAddAsync(message, headers, token);
 
-        buffer.MessageMessageCount.ShouldBe((ulong) 3);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 15);
+        buffer.MessageCount.ShouldBe((ulong) 3);
+        buffer.MessagesSize.ShouldBe((ulong) 15);
 
         var messages = await buffer.ReadAllAsync(token);
 
         messages.Length.ShouldBe(3);
-        buffer.MessageMessageCount.ShouldBe((ulong) 0);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 0);
+        buffer.MessageCount.ShouldBe((ulong) 0);
+        buffer.MessagesSize.ShouldBe((ulong) 0);
     }
 
     [Fact]
@@ -49,8 +49,8 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync(message, headers, token);
         await buffer.TryAddAsync(message, headers, token);
 
-        buffer.MessageMessageCount.ShouldBe((ulong) 3);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 15);
+        buffer.MessageCount.ShouldBe((ulong) 3);
+        buffer.MessagesSize.ShouldBe((ulong) 15);
 
         var messages1 = await buffer.ReadAllAsync(token);
         var messages2 = await buffer.ReadAllAsync(token);
@@ -76,8 +76,8 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync(message, headers, token);
         await buffer.TryAddAsync(message, headers, token);
 
-        buffer.MessageMessageCount.ShouldBe((ulong) 2);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 10);
+        buffer.MessageCount.ShouldBe((ulong) 2);
+        buffer.MessagesSize.ShouldBe((ulong) 10);
     }
 
     [Fact]
@@ -135,8 +135,8 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync(message, headers, token);
         await buffer.TryAddAsync(message, headers, token);
 
-        buffer.MessageMessageCount.ShouldBe((ulong) 2);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 10);
+        buffer.MessageCount.ShouldBe((ulong) 2);
+        buffer.MessagesSize.ShouldBe((ulong) 10);
     }
 
     [Fact]
@@ -156,8 +156,8 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync(message, headers, token);
         await buffer.TryAddAsync(message, headers, token);
 
-        buffer.MessageMessageCount.ShouldBe((ulong) 0);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 0);
+        buffer.MessageCount.ShouldBe((ulong) 0);
+        buffer.MessagesSize.ShouldBe((ulong) 0);
     }
 
     [Fact]
@@ -175,8 +175,8 @@ public sealed class InputBufferTests
 
         first.Select(m => m.Payload).ShouldBe(["a", "bb"]);
         second.Select(m => m.Payload).ShouldBe(["a", "bb"]);
-        buffer.MessageMessageCount.ShouldBe((ulong) 2);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 3);
+        buffer.MessageCount.ShouldBe((ulong) 2);
+        buffer.MessagesSize.ShouldBe((ulong) 3);
     }
 
     [Fact]
@@ -194,8 +194,8 @@ public sealed class InputBufferTests
         var remaining = await buffer.PeekAllAsync(token);
 
         remaining.Select(m => m.Payload).ShouldBe(["ccc"]);
-        buffer.MessageMessageCount.ShouldBe((ulong) 1);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 3);
+        buffer.MessageCount.ShouldBe((ulong) 1);
+        buffer.MessagesSize.ShouldBe((ulong) 3);
     }
 
     [Fact]
@@ -227,8 +227,8 @@ public sealed class InputBufferTests
         await buffer.RemoveAsync(5, token);
 
         (await buffer.PeekAllAsync(token)).ShouldBeEmpty();
-        buffer.MessageMessageCount.ShouldBe((ulong) 0);
-        buffer.MessageMessagesSize.ShouldBe((ulong) 0);
+        buffer.MessageCount.ShouldBe((ulong) 0);
+        buffer.MessagesSize.ShouldBe((ulong) 0);
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public sealed class InputBufferTests
 
         await buffer.TryAddAsync("čč", ReadOnlyDictionary<string, string>.Empty, CancellationToken.None);
 
-        buffer.MessageMessagesSize.ShouldBe((ulong) 4);
+        buffer.MessagesSize.ShouldBe((ulong) 4);
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public sealed class InputBufferTests
 
         first.ShouldBeTrue();
         second.ShouldBeFalse();
-        buffer.MessageMessagesSize.ShouldBe((ulong) 10);
+        buffer.MessagesSize.ShouldBe((ulong) 10);
     }
 
     [Fact]
@@ -281,7 +281,7 @@ public sealed class InputBufferTests
 
         await buffer.TryAddAsync("hello", headers, CancellationToken.None);
 
-        buffer.MessageMessagesSize.ShouldBe((ulong) 12);
+        buffer.MessagesSize.ShouldBe((ulong) 12);
     }
 
     [Fact]
@@ -294,7 +294,7 @@ public sealed class InputBufferTests
         await buffer.TryAddAsync("čč", ReadOnlyDictionary<string, string>.Empty, CancellationToken.None);
         await buffer.RemoveAsync(2, CancellationToken.None);
 
-        buffer.MessageMessagesSize.ShouldBe((ulong) 0);
+        buffer.MessagesSize.ShouldBe((ulong) 0);
     }
 
     [Fact]

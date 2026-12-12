@@ -15,7 +15,7 @@ public sealed class InputBuffer
     private readonly Queue<BufferMessage> _messages = new();
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private ulong _currentMessageCount;
-    private ulong _currentMessagesSize;
+    private ulong _currentSize;
 
     public InputBuffer(InputBufferConfiguration configuration)
     {
@@ -36,7 +36,7 @@ public sealed class InputBuffer
                 return false;
             }
 
-            _currentMessagesSize += messageSize;
+            _currentSize += messageSize;
             _currentMessageCount++;
 
             var message = new BufferMessage
@@ -106,14 +106,14 @@ public sealed class InputBuffer
     {
         for (var i = 0; i < count && _messages.TryDequeue(out var message); i++)
         {
-            _currentMessagesSize -= message.SizeBytes;
+            _currentSize -= message.SizeBytes;
             _currentMessageCount--;
         }
     }
 
     private bool CheckConstraints(ulong payloadSize, ulong messageSize)
     {
-        var isFull = _currentMessagesSize + messageSize > _configuration.MaxMessageSizeBytes;
+        var isFull = _currentSize + messageSize > _configuration.MaxMessageSizeBytes;
         var isTooBig = payloadSize > _configuration.MaxPayloadSizeBytes;
         var isTooMany = _currentMessageCount + 1 > _configuration.MaxMessageCount;
         var valid = !(isFull || isTooBig || isTooMany);
@@ -126,9 +126,9 @@ public sealed class InputBuffer
         return valid;
     }
 
-    public ulong MessageMessageCount => _currentMessageCount;
+    public ulong MessageCount => _currentMessageCount;
 
-    public ulong MessageMessagesSize => _currentMessagesSize;
+    public ulong MessagesSize => _currentSize;
 
     public ulong MaxMessageCount => _configuration.MaxMessageCount;
 
