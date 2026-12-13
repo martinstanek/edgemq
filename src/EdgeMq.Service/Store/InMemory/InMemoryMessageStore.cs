@@ -2,7 +2,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using EdgeMq.Service.Configuration;
 using EdgeMq.Service.Model;
@@ -11,7 +10,7 @@ namespace EdgeMq.Service.Store.InMemory;
 
 public sealed class InMemoryMessageStore : IMessageStore
 {
-    private readonly ConcurrentDictionary<ulong, Message> _messages = new();
+    private readonly SortedDictionary<ulong, Message> _messages = new();
     private readonly MessageStoreConfiguration _configuration;
     private readonly Lock _lock = new();
     private ulong _currentCount;
@@ -35,22 +34,21 @@ public sealed class InMemoryMessageStore : IMessageStore
         return Task.CompletedTask;
     }
 
-    public Task<bool> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
+    public Task<int> AddMessagesAsync(ImmutableArray<StoreMessage> messages)
     {
-        if (messages.Length == 0)
-        {
-            return Task.FromResult(false);
-        }
+        var stored = 0;
 
         lock (_lock)
         {
-            if (IsFull)
-            {
-                return Task.FromResult(false);
-            }
-
             foreach (var m in messages)
             {
+                var size = m.GetMessageSizeBytes();
+
+                if (!Fits(size))
+                {
+                    break;
+                }
+
                 var message = new Message
                 {
                     Id = GetNextId(),
@@ -60,11 +58,22 @@ public sealed class InMemoryMessageStore : IMessageStore
 
                 _messages[message.Id] = message;
                 _currentCount++;
-                _currentSize += message.GetMessageSizeBytes();
+                _currentSize += size;
+                stored++;
             }
         }
 
-        return Task.FromResult(true);
+        return Task.FromResult(stored);
+    }
+
+    public bool ExceedsCapacity(StoreMessage message)
+    {
+        return message.GetMessageSizeBytes() > _configuration.MaxMessageSizeBytes;
+    }
+
+    private bool Fits(ulong size)
+    {
+        return _currentCount < _configuration.MaxMessageCount && _currentSize + size <= _configuration.MaxMessageSizeBytes;
     }
 
     public Task<ImmutableArray<Message>> ReadMessagesAsync()
@@ -79,13 +88,14 @@ public sealed class InMemoryMessageStore : IMessageStore
             return Task.FromResult(ImmutableArray<Message>.Empty);
         }
 
-        var result = _messages
-            .OrderBy(m => m.Key)
-            .Select(s => s.Value)
-            .Take((int) batchSize)
-            .ToImmutableArray();
+        lock (_lock)
+        {
+            var result = _messages.Values
+                .Take((int) batchSize)
+                .ToImmutableArray();
 
-        return Task.FromResult(result);
+            return Task.FromResult(result);
+        }
     }
 
     public Task DeleteMessagesAsync(ImmutableArray<ulong> messageIds)
@@ -94,9 +104,7 @@ public sealed class InMemoryMessageStore : IMessageStore
         {
             foreach (var messageId in messageIds)
             {
-                _messages.Remove(messageId, out var deletedMessage);
-
-                if (deletedMessage is null)
+                if (!_messages.Remove(messageId, out var deletedMessage))
                 {
                     continue;
                 }
@@ -121,6 +129,8 @@ public sealed class InMemoryMessageStore : IMessageStore
     public ulong MessageSizeBytes => _currentSize;
 
     public ulong CurrentId => _currentId;
+
+    public ulong CorruptedMessageCount => 0;
 
     public ulong MaxMessageCount => _configuration.MaxMessageCount;
 

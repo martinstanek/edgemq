@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using EdgeMq.Service.Configuration;
@@ -25,18 +26,18 @@ public sealed class InMemoryMessageStoreTests
     }
 
     [Fact]
-    public async Task AddMessages_EmptyList_ReturnsFalse()
+    public async Task AddMessages_EmptyList_ReturnsZero()
     {
         var config = new MessageStoreConfiguration();
         var store = new InMemoryMessageStore(config);
 
         var added = await store.AddMessagesAsync([]);
 
-        added.ShouldBeFalse();
+        added.ShouldBe(0);
     }
 
     [Fact]
-    public async Task AddMessages_IsFull_ReturnsFalse()
+    public async Task AddMessages_IsFull_ReturnsZero()
     {
         var config = new MessageStoreConfiguration
         {
@@ -48,7 +49,7 @@ public sealed class InMemoryMessageStoreTests
         await store.AddMessagesAsync([message, message, message]);
         var added = await store.AddMessagesAsync([message]);
 
-        added.ShouldBeFalse();
+        added.ShouldBe(0);
     }
 
     [Fact]
@@ -155,6 +156,25 @@ public sealed class InMemoryMessageStoreTests
     }
 
     [Fact]
+    public async Task ReadMessages_AfterDeletesAndMoreAdds_ReturnedInFifoOrder()
+    {
+        var store = new InMemoryMessageStore(new MessageStoreConfiguration());
+
+        await store.InitAsync();
+        await store.AddMessagesAsync(NumberedMessages(from: 0, count: 100));
+
+        var oldest = await store.ReadMessagesAsync(batchSize: 90);
+        await store.DeleteMessagesAsync(oldest.Select(m => m.Id).ToImmutableArray());
+        await store.AddMessagesAsync(NumberedMessages(from: 100, count: 100));
+
+        var messages = await store.ReadMessagesAsync(batchSize: 20);
+
+        messages.Select(m => m.Payload).ShouldBe(Enumerable.Range(90, 20).Select(i => i.ToString()));
+        messages.Select(m => m.Id).ShouldBeInOrder(SortDirection.Ascending);
+        store.MessageCount.ShouldBe((ulong) 110);
+    }
+
+    [Fact]
     public async Task ReadMessages_BatchIsZero_EmptyArrayReturned()
     {
         var config = new MessageStoreConfiguration();
@@ -166,4 +186,50 @@ public sealed class InMemoryMessageStoreTests
 
         messages.ShouldBeEmpty();
     }
+
+    private static ImmutableArray<StoreMessage> NumberedMessages(int from, int count)
+    {
+        return Enumerable.Range(from, count)
+            .Select(i => new StoreMessage { Payload = i.ToString() })
+            .ToImmutableArray();
+    }
+
+    [Fact]
+    public async Task AddMessages_BatchExceedsCountQuota_OnlyWhatFitsStored()
+    {
+        var store = new InMemoryMessageStore(new MessageStoreConfiguration { MaxMessageCount = 3 });
+
+        await store.AddMessagesAsync([..Payloads("1", "2", "3", "4", "5")]);
+        var messages = await store.ReadMessagesAsync(10);
+
+        messages.Select(m => m.Payload).ShouldBe(["1", "2", "3"]);
+    }
+
+    [Fact]
+    public async Task AddMessages_BatchExceedsSizeQuota_OnlyWhatFitsStored()
+    {
+        var store = new InMemoryMessageStore(new MessageStoreConfiguration { MaxMessageSizeBytes = 10 });
+
+        await store.AddMessagesAsync([..Payloads("aaaa", "bbbb", "cccc")]);
+
+        store.MessageCount.ShouldBe((ulong) 2);
+        store.MessageSizeBytes.ShouldBe((ulong) 8);
+    }
+
+    [Fact]
+    public async Task AddMessages_MessageDoesNotFit_LaterSmallerMessagesNotStoredAhead()
+    {
+        var store = new InMemoryMessageStore(new MessageStoreConfiguration { MaxMessageSizeBytes = 12 });
+
+        await store.AddMessagesAsync([..Payloads("aaaa", "bbbbbbbbbb", "c")]);
+        var messages = await store.ReadMessagesAsync(10);
+
+        messages.Select(m => m.Payload).ShouldBe(["aaaa"]);
+    }
+
+    private static IEnumerable<StoreMessage> Payloads(params string[] payloads)
+    {
+        return payloads.Select(payload => new StoreMessage { Payload = payload });
+    }
+
 }

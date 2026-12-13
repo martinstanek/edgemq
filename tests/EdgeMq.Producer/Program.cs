@@ -27,11 +27,11 @@ public static class Program
         {
             var payload = DateTime.Now.ToString("s");
 
-            await edgeMqClient.EnqueueAsync("queue1", payload);
+            await edgeMqClient.EnqueueAsync("queue1", payload, CancellationToken.None);
 
             await Task.Delay(TimeSpan.FromMilliseconds(random.Next(1, 100)), token);
 
-            await edgeMqClient.EnqueueAsync("queue2", payload);
+            await edgeMqClient.EnqueueAsync("queue2", payload, CancellationToken.None);
 
             await Task.Delay(TimeSpan.FromMilliseconds(random.Next(1, 100)), token);
 

@@ -8,13 +8,15 @@ public interface IMessageStore
 {
     Task InitAsync();
 
-    Task<bool> AddMessagesAsync(ImmutableArray<StoreMessage> messages);
+    Task<int> AddMessagesAsync(ImmutableArray<StoreMessage> messages);
 
     Task<ImmutableArray<Message>> ReadMessagesAsync();
 
     Task<ImmutableArray<Message>> ReadMessagesAsync(uint batchSize);
 
     Task DeleteMessagesAsync(ImmutableArray<ulong> messageIds);
+
+    bool ExceedsCapacity(StoreMessage message);
 
     public bool IsFull { get; }
 
@@ -27,4 +29,6 @@ public interface IMessageStore
     public ulong MaxMessageSizeBytes { get; }
 
     public ulong CurrentId { get; }
+
+    public ulong CorruptedMessageCount { get; }
 }

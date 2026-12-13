@@ -8,7 +8,7 @@ public sealed record EdgeQueueConfiguration
 
     public required string Name { get; init; } = Constants.DefaultQueueName;
 
-    public required ConstraintViolationMode ConstraintViolationMode { get; init; } = ConstraintViolationMode.Ignore;
+    public required StoreFailureMode StoreFailureMode { get; init; } = StoreFailureMode.Ignore;
 
     public required InputBufferConfiguration BufferConfiguration { get; init; }
 
@@ -18,7 +18,7 @@ public sealed record EdgeQueueConfiguration
     {
         IsInMemory = true,
         Name = Constants.DefaultQueueName,
-        ConstraintViolationMode = ConstraintViolationMode.Ignore,
+        StoreFailureMode = StoreFailureMode.Ignore,
         BufferConfiguration = InputBufferConfiguration.Default,
         StoreConfiguration = MessageStoreConfiguration.Default
     };

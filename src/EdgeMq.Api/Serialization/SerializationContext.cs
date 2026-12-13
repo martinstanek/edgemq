@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using EdgeMq.Model;
 
 namespace EdgeMq.Api.Serialization;
@@ -11,4 +12,5 @@ namespace EdgeMq.Api.Serialization;
 [JsonSerializable(typeof(QueueEnqueueResult))]
 [JsonSerializable(typeof(ImmutableArray<Queue>))]
 [JsonSerializable(typeof(ImmutableArray<QueueRawMessage>))]
+[JsonSerializable(typeof(ProblemDetails))]
 internal partial class AppJsonSerializerContext : JsonSerializerContext { }

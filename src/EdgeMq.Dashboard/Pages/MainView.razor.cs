@@ -50,7 +50,7 @@ public partial class MainView
 
     private async Task ReloadAsync()
     {
-        _server = await EdgeMqClient.GetQueuesAsync();
+        _server = await EdgeMqClient.GetQueuesAsync(CancellationToken.None);
 
         foreach (var queue in _server.Queues)
         {

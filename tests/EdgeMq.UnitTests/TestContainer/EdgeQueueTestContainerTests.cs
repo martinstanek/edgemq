@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Threading.Tasks;
 using EdgeMq.TestContainer;
 using Shouldly;
@@ -18,7 +19,7 @@ public sealed class EdgeQueueTestContainerTests
         }
 
         var client = await testContainer.GetClientAsync(testContainerName: "edge-mq-test");
-        var queues = await client.GetQueuesAsync();
+        var queues = await client.GetQueuesAsync(CancellationToken.None);
 
         queues.Queues.ShouldNotBeEmpty();
     }

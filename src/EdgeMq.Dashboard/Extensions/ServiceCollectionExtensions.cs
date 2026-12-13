@@ -6,6 +6,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddEventingServices(this IServiceCollection services)
     {
-        return services.AddSingleton<IQueueMetricsEventingService, QueueMetricsEventingService>();
+        return services
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<IQueueMetricsEventingService, QueueMetricsEventingService>();
     }
 }

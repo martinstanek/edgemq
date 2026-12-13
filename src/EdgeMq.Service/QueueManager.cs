@@ -1,4 +1,8 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using EdgeMq.Service.Input;
@@ -8,33 +12,39 @@ using EdgeMq.Service.Exceptions;
 using EdgeMq.Service.Store.FileSystem;
 using EdgeMq.Service.Store.InMemory;
 using EdgeMq.Service.Validation;
-using Ardalis.GuardClauses;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EdgeMq.Service;
 
 public sealed class QueueManager
 {
     private readonly ConcurrentDictionary<string, IEdgeQueue> _queues = [];
+    private readonly ILoggerFactory _loggerFactory;
 
-    public void Start(CancellationToken cancellationToken)
+    public QueueManager()
     {
-        foreach (var queue in _queues)
-        {
-            queue.Value.Start(cancellationToken);
-        }
+        _loggerFactory = NullLoggerFactory.Instance;
     }
 
-    public void Stop()
+    public QueueManager(ILoggerFactory loggerFactory)
     {
-        foreach (var queue in _queues)
-        {
-            queue.Value.Stop();
-        }
+        _loggerFactory = loggerFactory;
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        return Task.WhenAll(_queues.Values.Select(queue => queue.StartAsync(cancellationToken)));
+    }
+
+    public Task StopAsync()
+    {
+        return Task.WhenAll(_queues.Values.Select(queue => queue.StopAsync()));
     }
 
     public QueueManager AddQueue(EdgeQueueConfiguration queueConfiguration)
     {
-        Guard.Against.NullOrWhiteSpace(queueConfiguration.Name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(queueConfiguration.Name);
 
         if (!Validations.IsQueueNameValid(queueConfiguration.Name))
         {
@@ -46,11 +56,12 @@ public sealed class QueueManager
             return this;
         }
 
+        var factory = _loggerFactory.CreateLogger<EdgeQueue>();
         var store = queueConfiguration.IsInMemory
             ? (IMessageStore) new InMemoryMessageStore(queueConfiguration.StoreConfiguration)
-            : new FileSystemMessageStore(queueConfiguration.StoreConfiguration);
+            : new FileSystemMessageStore(queueConfiguration.StoreConfiguration, _loggerFactory.CreateLogger<FileSystemMessageStore>());
         var buffer = new InputBuffer(queueConfiguration.BufferConfiguration);
-        var queue = new EdgeQueue(buffer, store, queueConfiguration);
+        var queue = new EdgeQueue(buffer, store, queueConfiguration, factory);
 
         _queues[queueConfiguration.Name] = queue;
 
@@ -59,9 +70,14 @@ public sealed class QueueManager
 
     private IEdgeQueue GetQueue(string name)
     {
-        Guard.Against.NullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
         return _queues[name];
+    }
+
+    public bool TryGetQueue(string name, [NotNullWhen(true)] out IEdgeQueue? queue)
+    {
+        return _queues.TryGetValue(name, out queue);
     }
 
     public IEdgeQueue this[string name] => GetQueue(name);

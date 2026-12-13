@@ -8,10 +8,10 @@ public partial class QueuePressureChart
     [Parameter]
     public string QueueName { get; set; } = string.Empty;
 
-    private double _sizePressure = 0d;
-    private double _sizeBufferPressure = 0;
-    private double _countPressure = 0d;
-    private double _countBufferPressure = 0d;
+    private double _sizePressure;
+    private double _sizeBufferPressure;
+    private double _countPressure;
+    private double _countBufferPressure;
 
     protected override void OnInitialized()
     {

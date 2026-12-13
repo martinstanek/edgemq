@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
+using EdgeMq.Service.Support;
 
 namespace EdgeMq.Service.Model;
 
@@ -16,14 +16,6 @@ public sealed record Message
 
     public ulong GetMessageSizeBytes()
     {
-        var result = (ulong) Encoding.UTF8.GetByteCount(Payload);
-
-        foreach (var header in Headers)
-        {
-            result += (ulong) Encoding.UTF8.GetByteCount(header.Key);
-            result += (ulong) Encoding.UTF8.GetByteCount(header.Value);
-        }
-
-        return result;
+        return MessageSize.GetSizeBytes(Payload, Headers);
     }
 }

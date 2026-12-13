@@ -7,7 +7,7 @@ public sealed class LimitedSizeAddOnlyStampStack : LimitedSizeAddOnlyStack<Stamp
 {
     public LimitedSizeAddOnlyStampStack(int maxSize) : base(maxSize) { }
 
-    public void Push(uint value, DateTime time)
+    public void Push(uint value, DateTimeOffset time)
     {
         Push(new Stamp(value, time));
     }

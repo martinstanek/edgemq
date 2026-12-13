@@ -18,9 +18,17 @@ public sealed record Metrics
 
     public required ulong MaxBufferMessageSizeBytes { get; init; }
 
-    public required ulong CurrentCurrentId { get; init; }
+    public required ulong CurrentId { get; init; }
 
     public required ulong ProcessedMessages { get; init; }
+
+    public ulong ProcessingErrors { get; init; }
+
+    public bool IsFaulted { get; init; }
+
+    public ulong CorruptedMessages { get; init; }
+
+    public ulong DroppedMessages { get; init; }
 
     public required double MessagesInPerSecond { get; init; }
 
