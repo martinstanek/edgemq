@@ -47,7 +47,7 @@ public sealed class EdgeQueueTestContainer : IAsyncDisposable
 
         var hostNetwork = RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
 
-        await _dockerService.PullImageAsync(EdgeQueueImageFullName, cancellationToken);
+        await _dockerService.PullImageAsync(_archSpecificImageName, cancellationToken);
         await _dockerService.StartContainerAsync(
             fullImageName: _archSpecificImageName,
             containerName: testContainerName,
