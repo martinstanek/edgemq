@@ -5,7 +5,9 @@ namespace EdgeMq.TestContainer.Docker;
 
 public sealed class DockerService : IDockerService
 {
-    public Task StartContainerAsync(
+    private const string EdgeDockerFileName = "docker";
+
+    public async Task StartContainerAsync(
         string fullImageName,
         string containerName,
         bool hostNetwork,
@@ -17,7 +19,7 @@ public sealed class DockerService : IDockerService
         ArgumentException.ThrowIfNullOrWhiteSpace(fullImageName);
         ArgumentException.ThrowIfNullOrWhiteSpace(containerName);
 
-        var commandArguments = new StringBuilder($"run -d --name {containerName}");
+        var commandArguments = new StringBuilder($"container create --name {containerName}");
 
         if (hostNetwork)
         {
@@ -29,9 +31,15 @@ public sealed class DockerService : IDockerService
         commandArguments.Append(string.Join(' ', variables.Select(e => $" -e \"{e.Key}={e.Value}\"")));
         commandArguments.Append($" {fullImageName}");
 
-        var arguments = commandArguments.ToString();
+        var containerId = await RunDockerProcessAsync(commandArguments.ToString(), cancellationToken);
+        var start = await RunProcessAsync(EdgeDockerFileName, $"container start {containerId}", cancellationToken);
 
-        return RunDockerProcessAsync(arguments, cancellationToken);
+        if (start.ExitCode != 0)
+        {
+            await RunProcessAsync(EdgeDockerFileName, $"container rm {containerId}", CancellationToken.None);
+
+            throw new InvalidOperationException($"The container {containerName} could not be started: {start.Error}");
+        }
     }
 
     public async Task<bool> IsDockerRunningAsync(CancellationToken cancellationToken)
@@ -107,33 +115,39 @@ public sealed class DockerService : IDockerService
         return RunDockerProcessAsync("ps", cancellationToken);
     }
 
-    private static Task<string> RunDockerProcessAsync(string arguments, CancellationToken cancellationToken)
+    private static async Task<string> RunDockerProcessAsync(string arguments, CancellationToken cancellationToken)
     {
-        return RunProcessAsync("docker", arguments, cancellationToken);
+        var result = await RunProcessAsync(EdgeDockerFileName, arguments, cancellationToken);
+
+        return result.ExitCode != 0
+            ? throw new InvalidOperationException($"docker {arguments} failed with exit code {result.ExitCode}: {result.Error}")
+            : result.Output;
     }
 
-    private static async Task<string> RunProcessAsync(string name, string arguments, CancellationToken cancellationToken)
+    private static async Task<ProcessResult> RunProcessAsync(string name, string arguments, CancellationToken cancellationToken)
     {
         var info = new ProcessStartInfo
         {
             FileName = name,
             Arguments = arguments,
-            RedirectStandardOutput = true
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
 
         using var process = Process.Start(info);
 
         if (process is null)
         {
-            throw new InvalidOperationException("Process can not be executed");
+            throw new InvalidOperationException($"{name} could not be executed");
         }
 
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
 
         await process.WaitForExitAsync(cancellationToken);
 
-        return process.ExitCode != 0
-            ? throw new InvalidOperationException("Process did not exited with the expected response code")
-            : output.Trim();
+        return new ProcessResult(process.ExitCode, (await output).Trim(), (await error).Trim());
     }
+
+    private sealed record ProcessResult(int ExitCode, string Output, string Error);
 }
