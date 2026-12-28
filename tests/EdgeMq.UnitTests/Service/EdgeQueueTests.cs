@@ -227,7 +227,7 @@ public sealed class EdgeQueueTests
     {
         var context = new EdgeMqTestsContext();
 
-        Should.Throw<EdgeQueueException>(() => context.GetQueue("1234567890123456789012345678901234567890"));
+        Should.Throw<EdgeQueueException>(() => context.GetQueue(new string('a', 65)));
     }
 
     [Fact]

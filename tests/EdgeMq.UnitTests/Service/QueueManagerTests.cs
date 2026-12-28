@@ -25,6 +25,17 @@ public sealed class QueueManagerTests
     }
 
     [Fact]
+    public void AddQueue_NameHasMaximumLength_Adds()
+    {
+        var manager = new QueueManager();
+        var name = new string('a', 64);
+
+        manager.AddQueue(EdgeQueueConfiguration.Default with { Name = name });
+
+        manager[name].Name.ShouldBe(name);
+    }
+
+    [Fact]
     public void AddQueue_NameIsAlreadyAdded_Ignores()
     {
         var manager = new QueueManager();

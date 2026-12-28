@@ -5,7 +5,7 @@ namespace EdgeMq.Service.Validation;
 
 public static class Validations
 {
-    private const int EdgeMaxQueueNameLength = 20;
+    private const int EdgeMaxQueueNameLength = 64;
     private const int EdgeMinQueueNameLength = 2;
 
     public static bool IsQueueNameValid(string queueName)
