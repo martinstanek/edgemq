@@ -12,7 +12,7 @@ using EdgeMq.Api.Configuration;
 using EdgeMq.Model;
 using EdgeMq.Service;
 using EdgeMq.Service.Exceptions;
-using EdgeMq.Service.Model;
+using EdgeMq.Service.Mapping;
 
 namespace EdgeMq.Api.Handlers;
 
@@ -146,7 +146,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
         var messages = await queue.DequeueAsync(batchSize: (uint) batchSize, CancellationToken.None);
 
-        return Results.Ok(ToRawMessages(messages));
+        return Results.Ok(messages.ToRawMessages());
     }
 
     public async Task<IResult> PeekAsync(string queueName, string apiKey, int batchSize)
@@ -168,13 +168,13 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
 
         var messages = await queue.PeekAsync(batchSize: (uint) batchSize, CancellationToken.None);
 
-        return Results.Ok(ToRawMessages(messages));
+        return Results.Ok(messages.ToRawMessages());
     }
 
     public Task<IResult> GetMetricsAsync(string queueName)
     {
         var result = _queueManager.TryGetQueue(queueName, out var queue)
-            ? Results.Ok(GetQueueMetrics(queue))
+            ? Results.Ok(queue.ToQueueMetrics())
             : QueueNotFound(queueName);
 
         return Task.FromResult(result);
@@ -183,12 +183,7 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
     public Task<IResult> GetQueuesAsync()
     {
         var queues = _queueManager.Queues
-            .Select(queue => new Queue
-            {
-                Name = queue.Name,
-                StoreMode = queue.Configuration.IsInMemory ? "InMemory" : "FileSystem",
-                Metrics = GetQueueMetrics(queue)
-            })
+            .Select(queue => queue.ToQueue())
             .ToImmutableArray();
 
         var result = new QueueServer
@@ -211,44 +206,6 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         return Results.Problem(detail: $"The batch size must be positive, but was {batchSize}.", statusCode: StatusCodes.Status400BadRequest);
     }
 
-    private static ImmutableArray<QueueRawMessage> ToRawMessages(ImmutableArray<Message> messages)
-    {
-        return messages.Select(s => new QueueRawMessage
-        {
-            Id = s.Id,
-            BatchId = s.BatchId,
-            Payload = s.Payload,
-            Headers = s.Headers
-        }).ToImmutableArray();
-    }
-
-    private static QueueMetrics GetQueueMetrics(IEdgeQueue queue)
-    {
-        return new QueueMetrics
-        {
-            Name = queue.Name,
-            MessageCount = queue.Metrics.MessageCount,
-            MaxMessageCount = queue.Metrics.MaxMessageCount,
-            MessagesSizeBytes = queue.Metrics.MessageSizeBytes,
-            ProcessedMessages = queue.Metrics.ProcessedMessages,
-            MaxMessagesSizeBytes = queue.Metrics.MaxMessageSizeBytes,
-            BufferMessageCount = queue.Metrics.BufferMessageCount,
-            MaxBufferMessageCount = queue.Metrics.MaxBufferMessageCount,
-            BufferMessagesSizeBytes = queue.Metrics.BufferMessageSizeBytes,
-            MaxBufferMessagesSizeBytes = queue.Metrics.MaxBufferMessageSizeBytes,
-            MessageCountPressure = SafeDivide(queue.Metrics.MessageCount, queue.Metrics.MaxMessageCount),
-            MessagesSizePressure = SafeDivide(queue.Metrics.MessageSizeBytes, queue.Metrics.MaxMessageSizeBytes),
-            BufferMessageCountPressure = SafeDivide(queue.Metrics.BufferMessageCount, queue.Metrics.MaxBufferMessageCount),
-            BufferMessagesSizePressure = SafeDivide(queue.Metrics.BufferMessageSizeBytes, queue.Metrics.MaxBufferMessageSizeBytes),
-            MessagesInPerSecond = queue.Metrics.MessagesInPerSecond,
-            MessagesOutPerSecond = queue.Metrics.MessagesOutPerSecond,
-            ProcessingErrors = queue.Metrics.ProcessingErrors,
-            IsFaulted = queue.Metrics.IsFaulted,
-            CorruptedMessages = queue.Metrics.CorruptedMessages,
-            DroppedMessages = queue.Metrics.DroppedMessages,
-        };
-    }
-
     private bool IsNotAuthorized(string apiKey, out IResult notAuthorizedResult)
     {
         notAuthorizedResult = Results.NoContent();
@@ -266,15 +223,5 @@ public sealed class EdgeQueueHandler : IEdgeQueueHandler
         }
 
         return notAuthorized;
-    }
-
-    private static double SafeDivide(ulong value, ulong max)
-    {
-        if (max == 0 || value == 0)
-        {
-            return 0d;
-        }
-
-        return value / (double) max;
     }
 }

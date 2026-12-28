@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<package>
+    <metadata>
+        <version>#{BuildNumber}#</version>
+        <id>Awitec.EdgeMq.InProcess</id>
+        <title>Awitec.EdgeMq.InProcess</title>
+        <authors>Martin Stanek</authors>
+        <owners>Awitec</owners>
+        <copyright>Martin Stanek</copyright>
+        <license type="expression">MIT</license>
+        <readme>docs\nuget.readme.md</readme>
+        <tags>Queue; EdgeMQ; Edge</tags>
+        <projectUrl>https://github.com/martinstanek/edgemq</projectUrl>
+        <repository>https://github.com/martinstanek/edgemq</repository>
+        <description>The EdgeMQ queue engine hosted in your process, behind the client interface.</description>
+        <dependencies>
+            <group targetFramework="net10.0">
+                <dependency id="Awitec.EdgeMq.Client" version="#{BuildNumber}#" />
+                <dependency id="Microsoft.Extensions.DependencyInjection.Abstractions" version="10.0.15" />
+                <dependency id="Microsoft.Extensions.Logging.Abstractions" version="10.0.15" />
+            </group>
+        </dependencies>
+    </metadata>
+    <files>
+        <!-- EdgeMq.Client and EdgeMq.Model come with the Awitec.EdgeMq.Client package -->
+        <file src="bin\Release\net10.0\EdgeMq.InProcess.dll" target="lib\net10.0" />
+        <file src="bin\Release\net10.0\EdgeMq.Service.dll" target="lib\net10.0" />
+        <file src="bin\Release\net10.0\EdgeMq.Infra.dll" target="lib\net10.0" />
+        <file src="bin\Release\net10.0\nuget.readme.md" target="docs\" />
+    </files>
+</package>

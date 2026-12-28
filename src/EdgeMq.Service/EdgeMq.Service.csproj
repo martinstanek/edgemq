@@ -17,6 +17,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\EdgeMq.Infra\EdgeMq.Infra.csproj" />
+      <ProjectReference Include="..\EdgeMq.Model\EdgeMq.Model.csproj" />
     </ItemGroup>
 
 </Project>

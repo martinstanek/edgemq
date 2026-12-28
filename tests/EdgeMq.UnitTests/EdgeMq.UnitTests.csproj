@@ -21,6 +21,7 @@
       <ProjectReference Include="..\..\src\EdgeMq.Client\EdgeMq.Client.csproj" />
       <ProjectReference Include="..\..\src\EdgeMq.Service\EdgeMq.Service.csproj" />
       <ProjectReference Include="..\..\src\EdgeMq.TestContainer\EdgeMq.TestContainer.csproj" />
+      <ProjectReference Include="..\..\src\EdgeMq.InProcess\EdgeMq.InProcess.csproj" />
     </ItemGroup>
 
 </Project>
