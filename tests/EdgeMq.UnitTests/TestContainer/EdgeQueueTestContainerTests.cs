@@ -18,7 +18,7 @@ public sealed class EdgeQueueTestContainerTests
             return;
         }
 
-        var client = await testContainer.GetClientAsync(testContainerName: "edge-mq-test");
+        var client = await testContainer.GetClientAsync(testContainerName: "edge-mq-test", architecture: EdgeQueueTestContainer.ImageArchitecture.Amd64);
         var queues = await client.GetQueuesAsync(CancellationToken.None);
 
         queues.Queues.ShouldNotBeEmpty();
